@@ -7,13 +7,35 @@ import {
   Save, Search, Send, Sparkles, Star, Trash2, TrendingUp, UserRound,
   WandSparkles, X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 
 type NoteStatus = "草稿" | "待发布" | "已发布";
 type Idea = { id: number; title: string; tag: string; heat: number; saved: boolean };
 type Note = {
   id: number; title: string; body: string; tags: string[]; status: NoteStatus;
   scheduledAt: string; createdAt: string; views: number; likes: number; comments: number;
+};
+type ProfileSection = "workspace" | "user";
+type CreatorProfile = {
+  workspaceName: string;
+  workspaceCategory: string;
+  workspaceBio: string;
+  workspaceAvatar: string;
+  userName: string;
+  userBio: string;
+  email: string;
+  userAvatar: string;
+};
+
+const defaultProfile: CreatorProfile = {
+  workspaceName: "慢慢生活家",
+  workspaceCategory: "生活方式",
+  workspaceBio: "记录松弛、真实、有生命力的日常。",
+  workspaceAvatar: "",
+  userName: "林小满",
+  userBio: "把喜欢的生活，慢慢写下来。",
+  email: "",
+  userAvatar: "",
 };
 
 const seedIdeas: Idea[] = [
@@ -102,11 +124,17 @@ export default function Home() {
   const [newIdea, setNewIdea] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [profileSection, setProfileSection] = useState<ProfileSection>("workspace");
+  const [profile, setProfile] = useState<CreatorProfile>(defaultProfile);
+  const [profileDraft, setProfileDraft] = useState<CreatorProfile>(defaultProfile);
 
   useEffect(() => {
     setIdeas(readStored("hongshu-ideas", seedIdeas));
     const storedNotes = readStored("hongshu-notes", seedNotes);
+    const storedProfile = readStored("hongshu-profile", defaultProfile);
     setNotes(storedNotes);
+    setProfile(storedProfile);
+    setProfileDraft(storedProfile);
     if (storedNotes.length) setSelectedNoteId(storedNotes[0].id);
     setHydrated(true);
   }, []);
@@ -116,6 +144,11 @@ export default function Home() {
     localStorage.setItem("hongshu-ideas", JSON.stringify(ideas));
     localStorage.setItem("hongshu-notes", JSON.stringify(notes));
   }, [ideas, notes, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    localStorage.setItem("hongshu-profile", JSON.stringify(profile));
+  }, [profile, hydrated]);
 
   const selectedNote = notes.find((note) => note.id === selectedNoteId) || notes[0];
   const published = notes.filter((note) => note.status === "已发布");
@@ -138,6 +171,42 @@ export default function Home() {
   function navigate(label: string) {
     setActiveNav(label);
     setMobileMenu(false);
+  }
+
+  function openProfile(section: ProfileSection) {
+    setProfileSection(section);
+    setProfileDraft(profile);
+    navigate("账号设置");
+  }
+
+  function saveProfile() {
+    const next = {
+      ...profileDraft,
+      workspaceName: profileDraft.workspaceName.trim() || defaultProfile.workspaceName,
+      workspaceCategory: profileDraft.workspaceCategory.trim() || defaultProfile.workspaceCategory,
+      userName: profileDraft.userName.trim() || defaultProfile.userName,
+    };
+    setProfile(next);
+    setProfileDraft(next);
+    notify("头像和资料已保存");
+  }
+
+  function uploadAvatar(event: ChangeEvent<HTMLInputElement>, target: "workspaceAvatar" | "userAvatar") {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      notify("请选择图片文件");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      notify("图片请控制在 2MB 以内");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setProfileDraft((old) => ({ ...old, [target]: String(reader.result || "") }));
+    reader.onerror = () => notify("图片读取失败，请重试");
+    reader.readAsDataURL(file);
   }
 
   function updateNote(patch: Partial<Note>, id = selectedNoteId) {
@@ -250,11 +319,11 @@ export default function Home() {
           <div><strong>红薯生长局</strong><span>内容，让热爱发生</span></div>
           <button className="close-menu" onClick={() => setMobileMenu(false)} aria-label="关闭菜单"><X /></button>
         </div>
-        <div className="account-card">
-          <div className="avatar">慢</div>
-          <div className="account-text"><strong>慢慢生活家</strong><span>生活方式 · 本地工作区</span></div>
+        <button className="account-card" onClick={() => openProfile("workspace")} aria-label="编辑账号资料">
+          <div className="avatar">{profile.workspaceAvatar ? <img src={profile.workspaceAvatar} alt="" /> : profile.workspaceName.slice(0, 1)}</div>
+          <div className="account-text"><strong>{profile.workspaceName}</strong><span>{profile.workspaceCategory} · 本地工作区</span></div>
           <ChevronDown size={16} />
-        </div>
+        </button>
         <nav>
           {navItems.map(({ label, icon: Icon }) => (
             <button key={label} className={activeNav === label ? "active" : ""} onClick={() => navigate(label)}>
@@ -268,11 +337,11 @@ export default function Home() {
           <div className="progress"><i style={{ width: `${metrics.completion}%` }} /></div>
           <p>{published.length} 篇已发布 · {notes.filter((note) => note.status !== "已发布").length} 篇进行中</p>
         </div>
-        <div className="sidebar-user">
-          <div className="mini-avatar">林</div>
-          <div><strong>林小满</strong><span>数据保存在当前浏览器</span></div>
+        <button className="sidebar-user" onClick={() => openProfile("user")} aria-label="编辑个人资料">
+          <div className="mini-avatar">{profile.userAvatar ? <img src={profile.userAvatar} alt="" /> : profile.userName.slice(0, 1)}</div>
+          <div><strong>{profile.userName}</strong><span>数据保存在当前浏览器</span></div>
           <MoreHorizontal size={18} />
-        </div>
+        </button>
       </aside>
 
       {mobileMenu && <button className="scrim" onClick={() => setMobileMenu(false)} aria-label="关闭菜单" />}
@@ -294,7 +363,7 @@ export default function Home() {
               <section className="hero">
                 <div className="hero-copy">
                   <span className="eyebrow"><Sparkles size={14} /> YOUR CREATOR DESK</span>
-                  <h1>早上好，小满。<br /><em>今天也写点有生命力的东西吧。</em></h1>
+                  <h1>早上好，{profile.userName}。<br /><em>今天也写点有生命力的东西吧。</em></h1>
                   <p>所有内容都会自动保存在当前浏览器，不怕刷新丢失。</p>
                   <div className="hero-actions">
                     <button onClick={() => navigate("笔记创作")}><WandSparkles size={17} />开始创作</button>
@@ -345,7 +414,7 @@ export default function Home() {
                   <textarea value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="例如：下班后恢复能量的几个小习惯" />
                   <div><span>优先使用 DeepSeek V4 Flash，未配置时自动回退本地生成</span><b>{topic.length}/200</b></div>
                 </div>
-                <PhonePreview note={selectedNote} />
+                <PhonePreview note={selectedNote} workspaceName={profile.workspaceName} />
               </section>
             </>
           )}
@@ -410,7 +479,7 @@ export default function Home() {
                     </div>
                   </section>
                 ) : <section className="panel editor empty-state">点击“新建笔记”开始创作</section>}
-                <PhonePreview note={selectedNote} />
+                <PhonePreview note={selectedNote} workspaceName={profile.workspaceName} />
               </div>
             </section>
           )}
@@ -461,6 +530,62 @@ export default function Home() {
                   })}
                 </div>
               </section>
+            </section>
+          )}
+
+          {activeNav === "账号设置" && (
+            <section className="view-stack profile-view">
+              <PageTitle kicker="CREATOR PROFILE" title="头像与账号资料" description="修改后会同步更新左侧两个入口，并安全保存在当前浏览器。" />
+              <div className="profile-tabs" role="tablist" aria-label="资料类型">
+                <button className={profileSection === "workspace" ? "active" : ""} onClick={() => setProfileSection("workspace")}>创作账号</button>
+                <button className={profileSection === "user" ? "active" : ""} onClick={() => setProfileSection("user")}>个人资料</button>
+              </div>
+
+              {profileSection === "workspace" ? (
+                <section className="panel profile-card">
+                  <div className="profile-avatar-panel">
+                    <div className="profile-avatar large">
+                      {profileDraft.workspaceAvatar ? <img src={profileDraft.workspaceAvatar} alt="创作账号头像预览" /> : profileDraft.workspaceName.slice(0, 1)}
+                    </div>
+                    <div>
+                      <h2>创作账号头像</h2>
+                      <p>建议使用清晰的方形图片，支持 JPG、PNG、WebP，最大 2MB。</p>
+                      <div className="avatar-actions">
+                        <label><ImageIcon size={15} />上传新头像<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => uploadAvatar(event, "workspaceAvatar")} /></label>
+                        {profileDraft.workspaceAvatar && <button onClick={() => setProfileDraft((old) => ({ ...old, workspaceAvatar: "" }))}>移除</button>}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="profile-form">
+                    <label><span>账号名称</span><input maxLength={24} value={profileDraft.workspaceName} onChange={(event) => setProfileDraft((old) => ({ ...old, workspaceName: event.target.value }))} /><small>{profileDraft.workspaceName.length}/24</small></label>
+                    <label><span>内容领域</span><input maxLength={20} placeholder="例如：生活方式" value={profileDraft.workspaceCategory} onChange={(event) => setProfileDraft((old) => ({ ...old, workspaceCategory: event.target.value }))} /></label>
+                    <label className="full"><span>账号简介</span><textarea maxLength={120} value={profileDraft.workspaceBio} onChange={(event) => setProfileDraft((old) => ({ ...old, workspaceBio: event.target.value }))} /><small>{profileDraft.workspaceBio.length}/120</small></label>
+                  </div>
+                  <div className="profile-savebar"><span>保存后，顶部工作区卡片与笔记预览会立即更新。</span><button onClick={saveProfile}><Save size={16} />保存修改</button></div>
+                </section>
+              ) : (
+                <section className="panel profile-card">
+                  <div className="profile-avatar-panel">
+                    <div className="profile-avatar large">
+                      {profileDraft.userAvatar ? <img src={profileDraft.userAvatar} alt="个人头像预览" /> : profileDraft.userName.slice(0, 1)}
+                    </div>
+                    <div>
+                      <h2>个人头像</h2>
+                      <p>这张头像会显示在侧栏底部的个人入口。</p>
+                      <div className="avatar-actions">
+                        <label><ImageIcon size={15} />上传新头像<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => uploadAvatar(event, "userAvatar")} /></label>
+                        {profileDraft.userAvatar && <button onClick={() => setProfileDraft((old) => ({ ...old, userAvatar: "" }))}>移除</button>}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="profile-form">
+                    <label><span>你的名字</span><input maxLength={20} value={profileDraft.userName} onChange={(event) => setProfileDraft((old) => ({ ...old, userName: event.target.value }))} /><small>{profileDraft.userName.length}/20</small></label>
+                    <label><span>联系邮箱（选填）</span><input type="email" placeholder="name@example.com" value={profileDraft.email} onChange={(event) => setProfileDraft((old) => ({ ...old, email: event.target.value }))} /></label>
+                    <label className="full"><span>个人简介</span><textarea maxLength={120} value={profileDraft.userBio} onChange={(event) => setProfileDraft((old) => ({ ...old, userBio: event.target.value }))} /><small>{profileDraft.userBio.length}/120</small></label>
+                  </div>
+                  <div className="profile-savebar"><span>头像与资料只保存在你的浏览器中，不会上传到服务器。</span><button onClick={saveProfile}><Save size={16} />保存修改</button></div>
+                </section>
+              )}
             </section>
           )}
 
@@ -522,12 +647,12 @@ function ScheduleStrip({ notes, onSelect }: { notes: Note[]; onSelect: (id: numb
   );
 }
 
-function PhonePreview({ note }: { note?: Note }) {
+function PhonePreview({ note, workspaceName }: { note?: Note; workspaceName: string }) {
   return (
     <div className="phone-preview">
       <div className="phone">
         <div className="phone-top"><span>9:41</span><i /></div>
-        <div className="note-image"><span>慢慢生活</span><strong>把时间<br />还给自己</strong><small>慢慢生活家</small><i>✦</i></div>
+        <div className="note-image"><span>慢慢生活</span><strong>把时间<br />还给自己</strong><small>{workspaceName}</small><i>✦</i></div>
         <div className="note-copy"><strong>{note?.title || "你的笔记标题会显示在这里"}</strong><p>{note?.body.slice(0, 78) || "开始写下一段真实、有用、让人心里一亮的内容……"}…</p><span>{note?.tags.map((tag) => `#${tag}`).join(" ")}</span></div>
         <div className="phone-actions"><Heart size={15} /><MessageCircle size={15} /><Star size={15} /><Send size={15} /></div>
       </div>
