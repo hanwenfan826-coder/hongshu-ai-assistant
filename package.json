@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "build:worker": "opennextjs-cloudflare build && node scripts/patch-worker-require.mjs",
+    "build:sites": "opennextjs-cloudflare build && node scripts/patch-worker-require.mjs",
     "build:static": "set STATIC_EXPORT=true&& next build"
   },
   "dependencies": {
