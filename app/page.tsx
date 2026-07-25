@@ -580,7 +580,7 @@ export default function Home() {
       bio: profileDraft.bio.trim(),
     });
     setProfileOpen(false);
-    notify("个人资料已保存到当前浏览器");
+    notify("个人资料已同步到云端");
   }
 
   function chooseProfileAvatar(event: React.ChangeEvent<HTMLInputElement>) {
@@ -977,7 +977,7 @@ export default function Home() {
                 <div className="hero-copy">
                   <span className="eyebrow"><Sparkles size={14} /> YOUR CREATOR DESK</span>
                   <h1>早上好，小满。<br /><em>今天也写点有生命力的东西吧。</em></h1>
-                  <p>所有内容都会自动保存在当前浏览器，不怕刷新丢失。</p>
+                  <p>所有内容会自动同步到云端，同时保留本地离线副本。</p>
                   <div className="hero-actions">
                     <button onClick={() => navigate("笔记创作")}><WandSparkles size={17} />开始创作</button>
                     <button className="ghost" onClick={() => navigate("选题灵感")}><Compass size={17} />逛逛灵感库</button>
