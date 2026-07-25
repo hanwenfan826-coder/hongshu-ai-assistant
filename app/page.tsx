@@ -2,12 +2,13 @@
 
 import {
   ArrowUpRight, BarChart3, CalendarDays, Check, ChevronDown, CirclePlus,
-  Clock3, Compass, Copy, Download, Eye, Feather, Flame, Heart, Image as ImageIcon,
-  LayoutGrid, Lightbulb, LogOut, Menu, MessageCircle, PenLine, Plus,
-  Save, Search, Send, Sparkles, Star, Trash2, TrendingUp, UserRound,
+  Camera, Clock3, Compass, Copy, Database, Download, Eye, Feather, Flame, Heart,
+  Image as ImageIcon, KeyRound, LayoutGrid, Lightbulb, LogOut, Menu, MessageCircle,
+  PenLine, Plus, Save, Search, Send, Settings, ShieldCheck, Sparkles, Star, Trash2,
+  TrendingUp, UserRound, UserX,
   WandSparkles, X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type NoteStatus = "草稿" | "待发布" | "已发布";
 type Idea = { id: number; title: string; tag: string; heat: number; saved: boolean };
@@ -17,6 +18,21 @@ type Note = {
 };
 type Account = {
   id: string; name: string; category: string; avatar: string; color: string;
+  platformHandle?: string; positioning?: string; audience?: string; voice?: string;
+};
+type AccountDraft = Omit<Account, "id">;
+type UserProfile = {
+  name: string;
+  email: string;
+  bio: string;
+  avatar: string;
+};
+
+const defaultUserProfile: UserProfile = {
+  name: "林小满",
+  email: "hanwenfan@gmail.com",
+  bio: "认真生活，也认真记录每一次成长。",
+  avatar: "",
 };
 
 const seedIdeas: Idea[] = [
@@ -50,9 +66,26 @@ const seedNotes: Note[] = [
 ];
 
 const seedAccounts: Account[] = [
-  { id: "slow-life", name: "慢慢生活家", category: "生活方式", avatar: "慢", color: "#233e31" },
-  { id: "growth-notes", name: "成长手记", category: "自我成长", avatar: "长", color: "#a84c3f" },
+  {
+    id: "slow-life", name: "慢慢生活家", category: "生活方式", avatar: "慢", color: "#233e31",
+    platformHandle: "慢慢生活家", positioning: "记录独居生活与日常治愈时刻",
+    audience: "希望找回生活节奏的都市女性", voice: "松弛治愈",
+  },
+  {
+    id: "growth-notes", name: "成长手记", category: "自我成长", avatar: "长", color: "#a84c3f",
+    platformHandle: "成长手记", positioning: "分享普通人的长期成长方法",
+    audience: "关注自我提升与职场成长的年轻人", voice: "真诚朋友",
+  },
 ];
+
+const accountColors = ["#233e31", "#a84c3f", "#315d65", "#8d5d3f", "#72547b", "#9a4852"];
+
+function emptyAccountDraft(): AccountDraft {
+  return {
+    name: "", category: "", avatar: "", color: accountColors[1],
+    platformHandle: "", positioning: "", audience: "", voice: "松弛治愈",
+  };
+}
 
 const growthIdeas: Idea[] = [
   { id: 201, title: "停止假装努力后，我重新设计了自己的目标", tag: "成长", heat: 93, saved: true },
@@ -84,6 +117,14 @@ function seedWorkspace(accountId: string) {
 function workspaceKey(accountId: string, type: "ideas" | "notes") {
   return `hongshu-account-${accountId}-${type}`;
 }
+
+type WorkspaceBundle = { ideas: Idea[]; notes: Note[] };
+type CloudWorkspaceResponse = {
+  configured: boolean;
+  profile?: UserProfile | null;
+  accounts: Account[];
+  workspaces: Record<string, WorkspaceBundle>;
+};
 
 const ideaPool = [
   ["不上班的周末，我如何找回生活的实感", "生活方式"],
@@ -133,9 +174,9 @@ export default function Home() {
   const [accounts, setAccounts] = useState<Account[]>(seedAccounts);
   const [activeAccountId, setActiveAccountId] = useState(seedAccounts[0].id);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [addingAccount, setAddingAccount] = useState(false);
-  const [newAccountName, setNewAccountName] = useState("");
-  const [newAccountCategory, setNewAccountCategory] = useState("");
+  const [accountEditorMode, setAccountEditorMode] = useState<"create" | "edit" | null>(null);
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [accountDraft, setAccountDraft] = useState<AccountDraft>(emptyAccountDraft);
   const [ideas, setIdeas] = useState<Idea[]>(seedIdeas);
   const [notes, setNotes] = useState<Note[]>(seedNotes);
   const [selectedNoteId, setSelectedNoteId] = useState(seedNotes[2].id);
@@ -147,39 +188,122 @@ export default function Home() {
   const [newIdea, setNewIdea] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile>(defaultUserProfile);
+  const [profileDraft, setProfileDraft] = useState<UserProfile>(defaultUserProfile);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const workspaceCache = useRef<Record<string, WorkspaceBundle>>({});
+  const cloudSyncTimer = useRef<number | null>(null);
+  const [cloudReady, setCloudReady] = useState(false);
 
   useEffect(() => {
-    const storedAccounts = readStored("hongshu-accounts", seedAccounts);
-    const storedActiveId = window.localStorage.getItem("hongshu-active-account");
-    const initialAccountId = storedAccounts.some((account) => account.id === storedActiveId)
-      ? storedActiveId as string
-      : storedAccounts[0]?.id || seedAccounts[0].id;
-    const seeds = seedWorkspace(initialAccountId);
-    const legacyIdeas = initialAccountId === seedAccounts[0].id
-      ? readStored("hongshu-ideas", seeds.ideas)
-      : seeds.ideas;
-    const legacyNotes = initialAccountId === seedAccounts[0].id
-      ? readStored("hongshu-notes", seeds.notes)
-      : seeds.notes;
-    const storedIdeas = readStored(workspaceKey(initialAccountId, "ideas"), legacyIdeas);
-    const storedNotes = readStored(workspaceKey(initialAccountId, "notes"), legacyNotes);
+    async function hydrateWorkspace() {
+      const storedAccounts = readStored("hongshu-accounts", seedAccounts);
+      const storedActiveId = window.localStorage.getItem("hongshu-active-account");
+      const initialAccountId = storedAccounts.some((account) => account.id === storedActiveId)
+        ? storedActiveId as string
+        : storedAccounts[0]?.id || seedAccounts[0].id;
+      const storedProfile = readStored("hongshu-user-profile", defaultUserProfile);
+      const localWorkspaces: Record<string, WorkspaceBundle> = {};
 
-    setAccounts(storedAccounts);
-    setActiveAccountId(initialAccountId);
-    setIdeas(storedIdeas);
-    setNotes(storedNotes);
-    if (storedNotes.length) setSelectedNoteId(storedNotes[0].id);
-    else setSelectedNoteId(0);
-    setHydrated(true);
+      for (const account of storedAccounts) {
+        const seeds = seedWorkspace(account.id);
+        const legacyIdeas = account.id === seedAccounts[0].id
+          ? readStored("hongshu-ideas", seeds.ideas)
+          : seeds.ideas;
+        const legacyNotes = account.id === seedAccounts[0].id
+          ? readStored("hongshu-notes", seeds.notes)
+          : seeds.notes;
+        localWorkspaces[account.id] = {
+          ideas: readStored(workspaceKey(account.id, "ideas"), legacyIdeas),
+          notes: readStored(workspaceKey(account.id, "notes"), legacyNotes),
+        };
+      }
+
+      workspaceCache.current = localWorkspaces;
+      let nextAccounts = storedAccounts;
+      let nextAccountId = initialAccountId;
+      let nextProfile = storedProfile;
+      let nextWorkspaces = localWorkspaces;
+
+      try {
+        const response = await fetch("/api/workspace", { cache: "no-store" });
+        if (response.ok) {
+          const cloud = await response.json() as CloudWorkspaceResponse;
+          if (cloud.configured && cloud.accounts.length) {
+            nextAccounts = cloud.accounts;
+            nextAccountId = cloud.accounts.some((account) => account.id === storedActiveId)
+              ? storedActiveId as string
+              : cloud.accounts[0].id;
+            nextProfile = cloud.profile || storedProfile;
+            nextWorkspaces = cloud.workspaces;
+            workspaceCache.current = cloud.workspaces;
+          } else if (cloud.configured) {
+            await fetch("/api/workspace", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                profile: storedProfile,
+                accounts: storedAccounts,
+                workspaces: localWorkspaces,
+              }),
+            });
+          }
+        }
+      } catch {
+        // Local storage remains the offline fallback.
+      }
+
+      const activeWorkspace = nextWorkspaces[nextAccountId] || { ideas: [], notes: [] };
+      setAccounts(nextAccounts);
+      setActiveAccountId(nextAccountId);
+      setIdeas(activeWorkspace.ideas);
+      setNotes(activeWorkspace.notes);
+      setSelectedNoteId(activeWorkspace.notes[0]?.id || 0);
+      setUserProfile(nextProfile);
+      setProfileDraft(nextProfile);
+      setHydrated(true);
+      setCloudReady(true);
+    }
+
+    void hydrateWorkspace();
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
+    workspaceCache.current[activeAccountId] = { ideas, notes };
     localStorage.setItem("hongshu-accounts", JSON.stringify(accounts));
     localStorage.setItem("hongshu-active-account", activeAccountId);
     localStorage.setItem(workspaceKey(activeAccountId, "ideas"), JSON.stringify(ideas));
     localStorage.setItem(workspaceKey(activeAccountId, "notes"), JSON.stringify(notes));
   }, [accounts, activeAccountId, ideas, notes, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    localStorage.setItem("hongshu-user-profile", JSON.stringify(userProfile));
+  }, [userProfile, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated || !cloudReady) return;
+    workspaceCache.current[activeAccountId] = { ideas, notes };
+    if (cloudSyncTimer.current) window.clearTimeout(cloudSyncTimer.current);
+
+    cloudSyncTimer.current = window.setTimeout(() => {
+      void fetch("/api/workspace", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          profile: userProfile,
+          accounts,
+          workspaces: workspaceCache.current,
+        }),
+      });
+    }, 1000);
+
+    return () => {
+      if (cloudSyncTimer.current) window.clearTimeout(cloudSyncTimer.current);
+    };
+  }, [accounts, activeAccountId, ideas, notes, userProfile, hydrated, cloudReady]);
 
   const activeAccount = accounts.find((account) => account.id === activeAccountId) || accounts[0] || seedAccounts[0];
   const selectedNote = notes.find((note) => note.id === selectedNoteId) || notes[0];
@@ -206,11 +330,11 @@ export default function Home() {
       return;
     }
 
-    localStorage.setItem(workspaceKey(activeAccountId, "ideas"), JSON.stringify(ideas));
-    localStorage.setItem(workspaceKey(activeAccountId, "notes"), JSON.stringify(notes));
+    workspaceCache.current[activeAccountId] = { ideas, notes };
     const seeds = seedWorkspace(accountId);
-    const nextIdeas = readStored(workspaceKey(accountId, "ideas"), seeds.ideas);
-    const nextNotes = readStored(workspaceKey(accountId, "notes"), seeds.notes);
+    const cached = workspaceCache.current[accountId];
+    const nextIdeas = cached?.ideas || readStored(workspaceKey(accountId, "ideas"), seeds.ideas);
+    const nextNotes = cached?.notes || readStored(workspaceKey(accountId, "notes"), seeds.notes);
     const nextAccount = accounts.find((account) => account.id === accountId);
 
     setActiveAccountId(accountId);
@@ -222,30 +346,122 @@ export default function Home() {
     notify(`已切换到「${nextAccount?.name || "新账号"}」`);
   }
 
-  function addAccount() {
-    const name = newAccountName.trim();
+  function openAccountEditor(mode: "create" | "edit", account?: Account) {
+    setAccountEditorMode(mode);
+    setEditingAccountId(account?.id || null);
+    setAccountDraft(account ? {
+      name: account.name,
+      category: account.category,
+      avatar: account.avatar,
+      color: account.color,
+      platformHandle: account.platformHandle || "",
+      positioning: account.positioning || "",
+      audience: account.audience || "",
+      voice: account.voice || "松弛治愈",
+    } : emptyAccountDraft());
+    setAccountMenuOpen(false);
+  }
+
+  function closeAccountEditor() {
+    setAccountEditorMode(null);
+    setEditingAccountId(null);
+    setAccountDraft(emptyAccountDraft());
+  }
+
+  function saveAccount() {
+    const name = accountDraft.name.trim();
     if (!name) return;
-    const colors = ["#315d65", "#8d5d3f", "#72547b", "#9a4852"];
-    const account: Account = {
-      id: `account-${Date.now()}`,
+    const normalized: AccountDraft = {
+      ...accountDraft,
       name,
-      category: newAccountCategory.trim() || "待设置领域",
-      avatar: name.slice(0, 1),
-      color: colors[accounts.length % colors.length],
+      category: accountDraft.category.trim() || "待设置领域",
+      avatar: accountDraft.avatar.trim().slice(0, 2) || name.slice(0, 1),
+      platformHandle: accountDraft.platformHandle?.trim(),
+      positioning: accountDraft.positioning?.trim(),
+      audience: accountDraft.audience?.trim(),
+      voice: accountDraft.voice?.trim() || "松弛治愈",
     };
 
-    localStorage.setItem(workspaceKey(activeAccountId, "ideas"), JSON.stringify(ideas));
-    localStorage.setItem(workspaceKey(activeAccountId, "notes"), JSON.stringify(notes));
+    if (accountEditorMode === "edit" && editingAccountId) {
+      setAccounts((old) => old.map((account) =>
+        account.id === editingAccountId ? { ...account, ...normalized } : account
+      ));
+      closeAccountEditor();
+      notify(`已更新「${name}」的账号档案`);
+      return;
+    }
+
+    const account: Account = {
+      id: `account-${Date.now()}`,
+      ...normalized,
+    };
+
+    workspaceCache.current[activeAccountId] = { ideas, notes };
+    workspaceCache.current[account.id] = { ideas: [], notes: [] };
     setAccounts((old) => [...old, account]);
     setActiveAccountId(account.id);
     setIdeas([]);
     setNotes([]);
     setSelectedNoteId(0);
-    setNewAccountName("");
-    setNewAccountCategory("");
-    setAddingAccount(false);
-    setAccountMenuOpen(false);
+    closeAccountEditor();
     notify(`已创建「${account.name}」，数据空间独立保存`);
+  }
+
+  function duplicateAccount(source: Account) {
+    workspaceCache.current[activeAccountId] = { ideas, notes };
+
+    const id = `account-${Date.now()}`;
+    const account: Account = { ...source, id, name: `${source.name} 副本` };
+    const seeds = seedWorkspace(source.id);
+    const cachedSource = workspaceCache.current[source.id];
+    const sourceIdeas = source.id === activeAccountId
+      ? ideas
+      : cachedSource?.ideas || readStored(workspaceKey(source.id, "ideas"), seeds.ideas);
+    const sourceNotes = source.id === activeAccountId
+      ? notes
+      : cachedSource?.notes || readStored(workspaceKey(source.id, "notes"), seeds.notes);
+    const copiedIdeas = JSON.parse(JSON.stringify(sourceIdeas)) as Idea[];
+    const copiedNotes = JSON.parse(JSON.stringify(sourceNotes)) as Note[];
+
+    localStorage.setItem(workspaceKey(id, "ideas"), JSON.stringify(copiedIdeas));
+    localStorage.setItem(workspaceKey(id, "notes"), JSON.stringify(copiedNotes));
+    workspaceCache.current[id] = { ideas: copiedIdeas, notes: copiedNotes };
+    setAccounts((old) => [...old, account]);
+    setActiveAccountId(id);
+    setIdeas(copiedIdeas);
+    setNotes(copiedNotes);
+    setSelectedNoteId(copiedNotes[0]?.id || 0);
+    setAccountMenuOpen(false);
+    notify(`已复制「${source.name}」及其全部本地内容`);
+  }
+
+  function deleteAccount(account: Account) {
+    if (accounts.length <= 1) {
+      notify("至少保留一个运营账号");
+      return;
+    }
+    if (!window.confirm(`确定删除「${account.name}」吗？该账号的本地选题、笔记和数据将一并删除。`)) return;
+
+    const remaining = accounts.filter((item) => item.id !== account.id);
+    localStorage.removeItem(workspaceKey(account.id, "ideas"));
+    localStorage.removeItem(workspaceKey(account.id, "notes"));
+    delete workspaceCache.current[account.id];
+    setAccounts(remaining);
+
+    if (account.id === activeAccountId) {
+      const nextAccount = remaining[0];
+      const seeds = seedWorkspace(nextAccount.id);
+      const cached = workspaceCache.current[nextAccount.id];
+      const nextIdeas = cached?.ideas || readStored(workspaceKey(nextAccount.id, "ideas"), seeds.ideas);
+      const nextNotes = cached?.notes || readStored(workspaceKey(nextAccount.id, "notes"), seeds.notes);
+      setActiveAccountId(nextAccount.id);
+      setIdeas(nextIdeas);
+      setNotes(nextNotes);
+      setSelectedNoteId(nextNotes[0]?.id || 0);
+    }
+
+    setAccountMenuOpen(false);
+    notify(`已删除「${account.name}」`);
   }
 
   function navigate(label: string) {
@@ -346,6 +562,48 @@ export default function Home() {
     notify("运营数据已导出");
   }
 
+  function openProfileSettings() {
+    setProfileDraft(userProfile);
+    setProfileOpen(true);
+    setMobileMenu(false);
+  }
+
+  function saveUserProfile() {
+    const name = profileDraft.name.trim();
+    if (!name) {
+      notify("请填写昵称");
+      return;
+    }
+    setUserProfile({
+      ...profileDraft,
+      name,
+      bio: profileDraft.bio.trim(),
+    });
+    setProfileOpen(false);
+    notify("个人资料已保存到当前浏览器");
+  }
+
+  function chooseProfileAvatar(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      notify("请选择图片文件");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      notify("头像图片不能超过 2MB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setProfileDraft((old) => ({ ...old, avatar: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.assign("/login");
@@ -362,6 +620,257 @@ export default function Home() {
   return (
     <main className="shell">
       {toast && <div className="toast"><Check size={17} />{toast}</div>}
+      {accountEditorMode && (
+        <div className="account-dialog-backdrop" onMouseDown={(event) => {
+          if (event.currentTarget === event.target) closeAccountEditor();
+        }}>
+          <section className="account-dialog" role="dialog" aria-modal="true" aria-labelledby="account-dialog-title">
+            <header>
+              <div>
+                <span>ACCOUNT PROFILE</span>
+                <h2 id="account-dialog-title">{accountEditorMode === "create" ? "新建运营账号" : "编辑账号档案"}</h2>
+                <p>这是工作台中的本地内容档案，不会连接或登录小红书。</p>
+              </div>
+              <button type="button" onClick={closeAccountEditor} aria-label="关闭账号编辑"><X size={19} /></button>
+            </header>
+            <form onSubmit={(event) => { event.preventDefault(); saveAccount(); }}>
+              <div className="account-profile-grid">
+                <label>
+                  <span>工作台名称 <b>*</b></span>
+                  <input
+                    value={accountDraft.name}
+                    onChange={(event) => setAccountDraft((old) => ({ ...old, name: event.target.value }))}
+                    placeholder="例如：慢慢生活家"
+                    autoFocus
+                    required
+                  />
+                </label>
+                <label>
+                  <span>内容领域</span>
+                  <input
+                    value={accountDraft.category}
+                    onChange={(event) => setAccountDraft((old) => ({ ...old, category: event.target.value }))}
+                    placeholder="例如：生活方式"
+                  />
+                </label>
+                <label>
+                  <span>小红书昵称 / 账号 ID</span>
+                  <input
+                    value={accountDraft.platformHandle}
+                    onChange={(event) => setAccountDraft((old) => ({ ...old, platformHandle: event.target.value }))}
+                    placeholder="仅作备注，不会自动连接"
+                  />
+                </label>
+                <label>
+                  <span>表达风格</span>
+                  <select
+                    value={accountDraft.voice}
+                    onChange={(event) => setAccountDraft((old) => ({ ...old, voice: event.target.value }))}
+                  >
+                    <option>松弛治愈</option>
+                    <option>真诚朋友</option>
+                    <option>干货清单</option>
+                    <option>专业理性</option>
+                    <option>轻松幽默</option>
+                  </select>
+                </label>
+                <label className="account-profile-wide">
+                  <span>账号定位</span>
+                  <textarea
+                    value={accountDraft.positioning}
+                    onChange={(event) => setAccountDraft((old) => ({ ...old, positioning: event.target.value }))}
+                    placeholder="这个账号长期分享什么？希望建立怎样的辨识度？"
+                    rows={3}
+                  />
+                </label>
+                <label className="account-profile-wide">
+                  <span>目标人群</span>
+                  <textarea
+                    value={accountDraft.audience}
+                    onChange={(event) => setAccountDraft((old) => ({ ...old, audience: event.target.value }))}
+                    placeholder="内容主要写给谁？他们最关心什么？"
+                    rows={2}
+                  />
+                </label>
+              </div>
+              <div className="account-appearance">
+                <div>
+                  <span>头像文字</span>
+                  <input
+                    value={accountDraft.avatar}
+                    onChange={(event) => setAccountDraft((old) => ({ ...old, avatar: event.target.value.slice(0, 2) }))}
+                    placeholder={accountDraft.name.slice(0, 1) || "薯"}
+                    maxLength={2}
+                  />
+                </div>
+                <div className="account-colors">
+                  <span>主题颜色</span>
+                  <div>
+                    {accountColors.map((color) => (
+                      <button
+                        key={color}
+                        type="button"
+                        className={accountDraft.color === color ? "selected" : ""}
+                        style={{ background: color }}
+                        onClick={() => setAccountDraft((old) => ({ ...old, color }))}
+                        aria-label={`选择颜色 ${color}`}
+                      >
+                        {accountDraft.color === color && <Check size={14} />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="account-avatar-preview" style={{ background: accountDraft.color }}>
+                  {accountDraft.avatar || accountDraft.name.slice(0, 1) || "薯"}
+                </div>
+              </div>
+              <aside className="account-local-notice">
+                <UserRound size={17} />
+                <div><strong>无需平台授权</strong><span>请勿填写小红书密码、验证码或 Cookie；这里的信息只用于内容规划。</span></div>
+              </aside>
+              <footer>
+                <button type="button" onClick={closeAccountEditor}>取消</button>
+                <button type="submit" className="primary" disabled={!accountDraft.name.trim()}>
+                  {accountEditorMode === "create" ? "创建账号档案" : "保存修改"}
+                </button>
+              </footer>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {profileOpen && (
+        <div className="account-dialog-backdrop" onMouseDown={(event) => {
+          if (event.currentTarget === event.target) setProfileOpen(false);
+        }}>
+          <section className="account-dialog user-profile-dialog" role="dialog" aria-modal="true" aria-labelledby="profile-dialog-title">
+            <header>
+              <div>
+                <span>PERSONAL PROFILE</span>
+                <h2 id="profile-dialog-title">编辑个人资料</h2>
+                <p>这些信息用于工作台中的个人展示，与运营的小红书账号档案相互独立。</p>
+              </div>
+              <button type="button" onClick={() => setProfileOpen(false)} aria-label="关闭个人资料编辑"><X size={19} /></button>
+            </header>
+            <form onSubmit={(event) => { event.preventDefault(); saveUserProfile(); }}>
+              <div className="user-avatar-editor">
+                <div className="user-avatar-large">
+                  {profileDraft.avatar
+                    ? <img src={profileDraft.avatar} alt="" />
+                    : <span>{profileDraft.name.slice(0, 1) || "薯"}</span>}
+                </div>
+                <div>
+                  <strong>个人头像</strong>
+                  <p>支持 JPG、PNG、WebP，图片不超过 2MB。</p>
+                  <div className="avatar-actions">
+                    <label>
+                      <Camera size={15} />选择图片
+                      <input type="file" accept="image/*" onChange={chooseProfileAvatar} />
+                    </label>
+                    {profileDraft.avatar && (
+                      <button type="button" onClick={() => setProfileDraft((old) => ({ ...old, avatar: "" }))}>移除头像</button>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="account-profile-grid user-profile-fields">
+                <label>
+                  <span>昵称<b>*</b></span>
+                  <input
+                    value={profileDraft.name}
+                    maxLength={24}
+                    onChange={(event) => setProfileDraft((old) => ({ ...old, name: event.target.value }))}
+                    placeholder="输入你的昵称"
+                    required
+                  />
+                </label>
+                <label>
+                  <span>登录邮箱</span>
+                  <input value={profileDraft.email} readOnly aria-readonly="true" />
+                  <small>登录邮箱需在账号与安全中修改</small>
+                </label>
+                <label className="account-profile-wide">
+                  <span>个人简介</span>
+                  <textarea
+                    value={profileDraft.bio}
+                    maxLength={120}
+                    rows={4}
+                    onChange={(event) => setProfileDraft((old) => ({ ...old, bio: event.target.value }))}
+                    placeholder="介绍一下你自己、你的创作方向或正在做的事"
+                  />
+                  <small>{profileDraft.bio.length}/120</small>
+                </label>
+              </div>
+              <aside className="account-local-notice">
+                <Database size={17} />
+                <div><strong>已启用云端同步</strong><span>个人资料会同步到 Supabase，浏览器本地存储作为离线备用。</span></div>
+              </aside>
+              <footer>
+                <button type="button" onClick={() => setProfileOpen(false)}>取消</button>
+                <button type="submit" className="primary" disabled={!profileDraft.name.trim()}>保存资料</button>
+              </footer>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {settingsOpen && (
+        <div className="account-dialog-backdrop" onMouseDown={(event) => {
+          if (event.currentTarget === event.target) setSettingsOpen(false);
+        }}>
+          <section className="account-dialog settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-dialog-title">
+            <header>
+              <div>
+                <span>ACCOUNT SETTINGS</span>
+                <h2 id="settings-dialog-title">账号设置</h2>
+                <p>管理登录安全、账号状态以及未来的数据同步方式。</p>
+              </div>
+              <button type="button" onClick={() => setSettingsOpen(false)} aria-label="关闭账号设置"><X size={19} /></button>
+            </header>
+            <div className="settings-body">
+              <section className="settings-account-summary">
+                <UserAvatar profile={userProfile} className="settings-avatar" />
+                <div><strong>{userProfile.name}</strong><span>{userProfile.email}</span></div>
+                <b><ShieldCheck size={14} />云端账号</b>
+              </section>
+
+              <section className="settings-group">
+                <div className="settings-group-heading">
+                  <div><span>SECURITY</span><h3>账号与安全</h3></div>
+                  <p>创作数据已接入数据库；密码修改与账号注销将在身份系统接入后开放。</p>
+                </div>
+                <article className="settings-row">
+                  <div className="settings-row-icon"><KeyRound size={18} /></div>
+                  <div><strong>修改登录密码</strong><span>身份系统接入后，将通过验证当前密码来安全更新。</span></div>
+                  <button type="button" disabled>暂不可用</button>
+                </article>
+                <article className="settings-row">
+                  <div className="settings-row-icon"><LogOut size={18} /></div>
+                  <div><strong>退出当前账号</strong><span>清除本机登录状态，不会删除创作数据。</span></div>
+                  <button type="button" onClick={logout}>退出登录</button>
+                </article>
+                <article className="settings-row danger">
+                  <div className="settings-row-icon"><UserX size={18} /></div>
+                  <div><strong>注销账号</strong><span>永久删除账号与云端数据；身份系统接入后才会开放。</span></div>
+                  <button type="button" disabled>暂不可用</button>
+                </article>
+              </section>
+
+              <section className="settings-group">
+                <div className="settings-group-heading">
+                  <div><span>DATA</span><h3>数据与同步</h3></div>
+                  <p>内容会自动保存到云端，同时保留本地离线副本。</p>
+                </div>
+                <article className="settings-row">
+                  <div className="settings-row-icon"><Database size={18} /></div>
+                  <div><strong>Supabase 云端数据库</strong><span>头像、简介、账号档案、选题和笔记会在登录后自动同步。</span></div>
+                  <b className="storage-status">已连接</b>
+                </article>
+              </section>
+            </div>
+          </section>
+        </div>
+      )}
 
       <aside className={`sidebar ${mobileMenu ? "open" : ""}`}>
         <div className="brand">
@@ -385,34 +894,37 @@ export default function Home() {
               <div className="account-menu-title"><span>我的账号</span><b>{accounts.length}</b></div>
               <div className="account-options">
                 {accounts.map((account) => (
-                  <button
-                    key={account.id}
-                    className={account.id === activeAccountId ? "selected" : ""}
-                    onClick={() => switchAccount(account.id)}
-                    role="option"
-                    aria-selected={account.id === activeAccountId}
-                  >
-                    <i style={{ background: account.color }}>{account.avatar}</i>
-                    <span><strong>{account.name}</strong><small>{account.category}</small></span>
-                    {account.id === activeAccountId && <Check size={15} />}
-                  </button>
+                  <div className={`account-option-row ${account.id === activeAccountId ? "selected" : ""}`} key={account.id}>
+                    <button
+                      className="account-option-main"
+                      onClick={() => switchAccount(account.id)}
+                      role="option"
+                      aria-selected={account.id === activeAccountId}
+                    >
+                      <i style={{ background: account.color }}>{account.avatar}</i>
+                      <span>
+                        <strong>{account.name}</strong>
+                        <small>{account.category}{account.voice ? ` · ${account.voice}` : ""}</small>
+                      </span>
+                      {account.id === activeAccountId && <Check size={15} />}
+                    </button>
+                    <div className="account-option-actions">
+                      <button type="button" onClick={() => openAccountEditor("edit", account)} title="编辑账号"><PenLine size={13} /></button>
+                      <button type="button" onClick={() => duplicateAccount(account)} title="复制账号"><Copy size={13} /></button>
+                      <button type="button" className="danger" onClick={() => deleteAccount(account)} title="删除账号"><Trash2 size={13} /></button>
+                    </div>
+                  </div>
                 ))}
               </div>
-              {addingAccount ? (
-                <div className="account-create">
-                  <input value={newAccountName} onChange={(event) => setNewAccountName(event.target.value)} placeholder="账号名称" autoFocus />
-                  <input value={newAccountCategory} onChange={(event) => setNewAccountCategory(event.target.value)} placeholder="内容领域（选填）" />
-                  <div>
-                    <button onClick={() => { setAddingAccount(false); setNewAccountName(""); setNewAccountCategory(""); }}>取消</button>
-                    <button className="confirm" onClick={addAccount} disabled={!newAccountName.trim()}>创建账号</button>
-                  </div>
-                </div>
-              ) : (
-                <button className="add-account" onClick={() => setAddingAccount(true)}>
-                  <CirclePlus size={16} />添加运营账号
+              <div className="account-menu-actions">
+                <button type="button" onClick={() => openAccountEditor("edit", activeAccount)}>
+                  <PenLine size={15} />管理当前账号
                 </button>
-              )}
-              <p>每个账号的选题、笔记和数据互不影响</p>
+                <button type="button" className="primary" onClick={() => openAccountEditor("create")}>
+                  <CirclePlus size={16} />新建账号档案
+                </button>
+              </div>
+              <p>本地内容档案 · 无需小红书授权</p>
             </div>
           )}
         </div>
@@ -430,10 +942,17 @@ export default function Home() {
           <p>{published.length} 篇已发布 · {notes.filter((note) => note.status !== "已发布").length} 篇进行中</p>
         </div>
         <div className="sidebar-user">
-          <div className="mini-avatar">林</div>
-          <div><strong>林小满</strong><span>数据保存在当前浏览器</span></div>
-          <button className="logout-button" onClick={logout} title="退出登录" aria-label="退出登录">
-            <LogOut size={17} />
+          <button className="user-profile-button" onClick={openProfileSettings} title="编辑个人资料">
+            <UserAvatar profile={userProfile} />
+            <span><strong>{userProfile.name}</strong><small>{userProfile.bio || "完善你的个人简介"}</small></span>
+          </button>
+          <button
+            className="settings-button"
+            onClick={() => { setSettingsOpen(true); setMobileMenu(false); }}
+            title="账号设置"
+            aria-label="账号设置"
+          >
+            <Settings size={17} />
           </button>
         </div>
       </aside>
@@ -631,6 +1150,16 @@ export default function Home() {
         </div>
       </section>
     </main>
+  );
+}
+
+function UserAvatar({ profile, className = "" }: { profile: UserProfile; className?: string }) {
+  return (
+    <span className={`user-avatar ${className}`}>
+      {profile.avatar
+        ? <img src={profile.avatar} alt={`${profile.name}的头像`} />
+        : <i>{profile.name.slice(0, 1) || "薯"}</i>}
+    </span>
   );
 }
 

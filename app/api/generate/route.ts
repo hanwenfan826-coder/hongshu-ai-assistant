@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { supabaseRest } from "@/lib/supabase-rest";
 
 export const runtime = "nodejs";
 
@@ -103,14 +104,33 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "生成结果格式异常，请重试。" }, { status: 502 });
     }
 
-    return NextResponse.json({
+    const output = {
       title: generated.title.trim(),
       body: generated.body.trim(),
       tags: Array.isArray(generated.tags)
         ? generated.tags.filter((tag): tag is string => typeof tag === "string").slice(0, 5)
         : [],
       model,
-    });
+    };
+
+    try {
+      await supabaseRest("generation_logs", {
+        method: "POST",
+        prefer: "return=minimal",
+        body: [{
+          topic,
+          tone,
+          title: output.title,
+          body: output.body,
+          tags: output.tags,
+          model,
+        }],
+      });
+    } catch (logError) {
+      console.warn("Generation log could not be saved", logError);
+    }
+
+    return NextResponse.json(output);
   } catch (error) {
     const message = error instanceof Error && error.name === "AbortError"
       ? "DeepSeek 响应超时，请稍后重试。"
