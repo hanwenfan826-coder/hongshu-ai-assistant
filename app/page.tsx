@@ -3,7 +3,7 @@
 import {
   ArrowUpRight, BarChart3, CalendarDays, Check, ChevronDown, CirclePlus,
   Clock3, Compass, Copy, Download, Eye, Feather, Flame, Heart, Image as ImageIcon,
-  LayoutGrid, Lightbulb, Menu, MessageCircle, MoreHorizontal, PenLine, Plus,
+  LayoutGrid, Lightbulb, LogOut, Menu, MessageCircle, PenLine, Plus,
   Save, Search, Send, Sparkles, Star, Trash2, TrendingUp, UserRound,
   WandSparkles, X,
 } from "lucide-react";
@@ -14,6 +14,9 @@ type Idea = { id: number; title: string; tag: string; heat: number; saved: boole
 type Note = {
   id: number; title: string; body: string; tags: string[]; status: NoteStatus;
   scheduledAt: string; createdAt: string; views: number; likes: number; comments: number;
+};
+type Account = {
+  id: string; name: string; category: string; avatar: string; color: string;
 };
 
 const seedIdeas: Idea[] = [
@@ -45,6 +48,42 @@ const seedNotes: Note[] = [
     body: "以前总觉得下班回家只想躺着，后来我试着把晚上的时间切成几个小小的「生活切片」：\n\n18:30 好好吃一顿晚饭\n19:15 出门散步，让大脑换个频道\n20:00 学一点真正感兴趣的东西\n21:00 洗澡、护肤、读几页书\n\n不用把每一分钟都塞满。留一点时间给自己，日子会慢慢长出喜欢的样子。",
   },
 ];
+
+const seedAccounts: Account[] = [
+  { id: "slow-life", name: "慢慢生活家", category: "生活方式", avatar: "慢", color: "#233e31" },
+  { id: "growth-notes", name: "成长手记", category: "自我成长", avatar: "长", color: "#a84c3f" },
+];
+
+const growthIdeas: Idea[] = [
+  { id: 201, title: "停止假装努力后，我重新设计了自己的目标", tag: "成长", heat: 93, saved: true },
+  { id: 202, title: "普通人建立长期主义的 4 个小方法", tag: "方法论", heat: 89, saved: false },
+  { id: 203, title: "工作三年后，我终于学会了有效复盘", tag: "职场", heat: 86, saved: true },
+  { id: 204, title: "低谷期不要逼自己振作，先做好这几件事", tag: "情绪", heat: 82, saved: false },
+];
+
+const growthNotes: Note[] = [
+  {
+    id: 201, title: "我的月度复盘模板，告别无效努力", status: "已发布", scheduledAt: "2026-07-20",
+    createdAt: "2026-07-18", views: 45800, likes: 3260, comments: 217,
+    tags: ["月度复盘", "自我成长", "效率方法"],
+    body: "复盘不是给过去打分，而是为下一阶段找到更清晰的方向。\n\n我会从成果、能量和选择三个维度回看这个月，并只保留一个最重要的改进动作。",
+  },
+  {
+    id: 202, title: "真正的长期主义，是允许自己慢一点", status: "待发布", scheduledAt: "2026-07-26",
+    createdAt: "2026-07-24", views: 0, likes: 0, comments: 0,
+    tags: ["长期主义", "个人成长", "行动力"],
+    body: "长期主义不是每天都保持高强度，而是在状态不好时，也愿意用更小的动作继续前进。\n\n把目标拆小，把注意力放回今天，稳定比用力更重要。",
+  },
+];
+
+function seedWorkspace(accountId: string) {
+  if (accountId === "growth-notes") return { ideas: growthIdeas, notes: growthNotes };
+  return { ideas: seedIdeas, notes: seedNotes };
+}
+
+function workspaceKey(accountId: string, type: "ideas" | "notes") {
+  return `hongshu-account-${accountId}-${type}`;
+}
 
 const ideaPool = [
   ["不上班的周末，我如何找回生活的实感", "生活方式"],
@@ -91,6 +130,12 @@ function buildCopy(topic: string, tone: string) {
 
 export default function Home() {
   const [activeNav, setActiveNav] = useState("总览");
+  const [accounts, setAccounts] = useState<Account[]>(seedAccounts);
+  const [activeAccountId, setActiveAccountId] = useState(seedAccounts[0].id);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [addingAccount, setAddingAccount] = useState(false);
+  const [newAccountName, setNewAccountName] = useState("");
+  const [newAccountCategory, setNewAccountCategory] = useState("");
   const [ideas, setIdeas] = useState<Idea[]>(seedIdeas);
   const [notes, setNotes] = useState<Note[]>(seedNotes);
   const [selectedNoteId, setSelectedNoteId] = useState(seedNotes[2].id);
@@ -104,19 +149,39 @@ export default function Home() {
   const [generating, setGenerating] = useState(false);
 
   useEffect(() => {
-    setIdeas(readStored("hongshu-ideas", seedIdeas));
-    const storedNotes = readStored("hongshu-notes", seedNotes);
+    const storedAccounts = readStored("hongshu-accounts", seedAccounts);
+    const storedActiveId = window.localStorage.getItem("hongshu-active-account");
+    const initialAccountId = storedAccounts.some((account) => account.id === storedActiveId)
+      ? storedActiveId as string
+      : storedAccounts[0]?.id || seedAccounts[0].id;
+    const seeds = seedWorkspace(initialAccountId);
+    const legacyIdeas = initialAccountId === seedAccounts[0].id
+      ? readStored("hongshu-ideas", seeds.ideas)
+      : seeds.ideas;
+    const legacyNotes = initialAccountId === seedAccounts[0].id
+      ? readStored("hongshu-notes", seeds.notes)
+      : seeds.notes;
+    const storedIdeas = readStored(workspaceKey(initialAccountId, "ideas"), legacyIdeas);
+    const storedNotes = readStored(workspaceKey(initialAccountId, "notes"), legacyNotes);
+
+    setAccounts(storedAccounts);
+    setActiveAccountId(initialAccountId);
+    setIdeas(storedIdeas);
     setNotes(storedNotes);
     if (storedNotes.length) setSelectedNoteId(storedNotes[0].id);
+    else setSelectedNoteId(0);
     setHydrated(true);
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
-    localStorage.setItem("hongshu-ideas", JSON.stringify(ideas));
-    localStorage.setItem("hongshu-notes", JSON.stringify(notes));
-  }, [ideas, notes, hydrated]);
+    localStorage.setItem("hongshu-accounts", JSON.stringify(accounts));
+    localStorage.setItem("hongshu-active-account", activeAccountId);
+    localStorage.setItem(workspaceKey(activeAccountId, "ideas"), JSON.stringify(ideas));
+    localStorage.setItem(workspaceKey(activeAccountId, "notes"), JSON.stringify(notes));
+  }, [accounts, activeAccountId, ideas, notes, hydrated]);
 
+  const activeAccount = accounts.find((account) => account.id === activeAccountId) || accounts[0] || seedAccounts[0];
   const selectedNote = notes.find((note) => note.id === selectedNoteId) || notes[0];
   const published = notes.filter((note) => note.status === "已发布");
   const metrics = {
@@ -135,9 +200,58 @@ export default function Home() {
     window.setTimeout(() => setToast(""), 2200);
   }
 
+  function switchAccount(accountId: string) {
+    if (accountId === activeAccountId) {
+      setAccountMenuOpen(false);
+      return;
+    }
+
+    localStorage.setItem(workspaceKey(activeAccountId, "ideas"), JSON.stringify(ideas));
+    localStorage.setItem(workspaceKey(activeAccountId, "notes"), JSON.stringify(notes));
+    const seeds = seedWorkspace(accountId);
+    const nextIdeas = readStored(workspaceKey(accountId, "ideas"), seeds.ideas);
+    const nextNotes = readStored(workspaceKey(accountId, "notes"), seeds.notes);
+    const nextAccount = accounts.find((account) => account.id === accountId);
+
+    setActiveAccountId(accountId);
+    setIdeas(nextIdeas);
+    setNotes(nextNotes);
+    setSelectedNoteId(nextNotes[0]?.id || 0);
+    setSearch("");
+    setAccountMenuOpen(false);
+    notify(`已切换到「${nextAccount?.name || "新账号"}」`);
+  }
+
+  function addAccount() {
+    const name = newAccountName.trim();
+    if (!name) return;
+    const colors = ["#315d65", "#8d5d3f", "#72547b", "#9a4852"];
+    const account: Account = {
+      id: `account-${Date.now()}`,
+      name,
+      category: newAccountCategory.trim() || "待设置领域",
+      avatar: name.slice(0, 1),
+      color: colors[accounts.length % colors.length],
+    };
+
+    localStorage.setItem(workspaceKey(activeAccountId, "ideas"), JSON.stringify(ideas));
+    localStorage.setItem(workspaceKey(activeAccountId, "notes"), JSON.stringify(notes));
+    setAccounts((old) => [...old, account]);
+    setActiveAccountId(account.id);
+    setIdeas([]);
+    setNotes([]);
+    setSelectedNoteId(0);
+    setNewAccountName("");
+    setNewAccountCategory("");
+    setAddingAccount(false);
+    setAccountMenuOpen(false);
+    notify(`已创建「${account.name}」，数据空间独立保存`);
+  }
+
   function navigate(label: string) {
     setActiveNav(label);
     setMobileMenu(false);
+    setAccountMenuOpen(false);
   }
 
   function updateNote(patch: Partial<Note>, id = selectedNoteId) {
@@ -222,14 +336,19 @@ export default function Home() {
   }
 
   function exportData() {
-    const blob = new Blob([JSON.stringify({ ideas, notes }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ account: activeAccount, ideas, notes }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `红薯生长局-${new Date().toISOString().slice(0, 10)}.json`;
+    link.download = `${activeAccount.name}-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     URL.revokeObjectURL(url);
     notify("运营数据已导出");
+  }
+
+  async function logout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    window.location.assign("/login");
   }
 
   const navItems = [
@@ -250,10 +369,52 @@ export default function Home() {
           <div><strong>红薯生长局</strong><span>内容，让热爱发生</span></div>
           <button className="close-menu" onClick={() => setMobileMenu(false)} aria-label="关闭菜单"><X /></button>
         </div>
-        <div className="account-card">
-          <div className="avatar">慢</div>
-          <div className="account-text"><strong>慢慢生活家</strong><span>生活方式 · 本地工作区</span></div>
-          <ChevronDown size={16} />
+        <div className="account-switcher">
+          <button
+            className={`account-card ${accountMenuOpen ? "open" : ""}`}
+            onClick={() => setAccountMenuOpen((open) => !open)}
+            aria-expanded={accountMenuOpen}
+            aria-haspopup="listbox"
+          >
+            <div className="avatar" style={{ background: activeAccount.color }}>{activeAccount.avatar}</div>
+            <div className="account-text"><strong>{activeAccount.name}</strong><span>{activeAccount.category} · 独立数据</span></div>
+            <ChevronDown className="account-chevron" size={16} />
+          </button>
+          {accountMenuOpen && (
+            <div className="account-menu" role="listbox" aria-label="选择运营账号">
+              <div className="account-menu-title"><span>我的账号</span><b>{accounts.length}</b></div>
+              <div className="account-options">
+                {accounts.map((account) => (
+                  <button
+                    key={account.id}
+                    className={account.id === activeAccountId ? "selected" : ""}
+                    onClick={() => switchAccount(account.id)}
+                    role="option"
+                    aria-selected={account.id === activeAccountId}
+                  >
+                    <i style={{ background: account.color }}>{account.avatar}</i>
+                    <span><strong>{account.name}</strong><small>{account.category}</small></span>
+                    {account.id === activeAccountId && <Check size={15} />}
+                  </button>
+                ))}
+              </div>
+              {addingAccount ? (
+                <div className="account-create">
+                  <input value={newAccountName} onChange={(event) => setNewAccountName(event.target.value)} placeholder="账号名称" autoFocus />
+                  <input value={newAccountCategory} onChange={(event) => setNewAccountCategory(event.target.value)} placeholder="内容领域（选填）" />
+                  <div>
+                    <button onClick={() => { setAddingAccount(false); setNewAccountName(""); setNewAccountCategory(""); }}>取消</button>
+                    <button className="confirm" onClick={addAccount} disabled={!newAccountName.trim()}>创建账号</button>
+                  </div>
+                </div>
+              ) : (
+                <button className="add-account" onClick={() => setAddingAccount(true)}>
+                  <CirclePlus size={16} />添加运营账号
+                </button>
+              )}
+              <p>每个账号的选题、笔记和数据互不影响</p>
+            </div>
+          )}
         </div>
         <nav>
           {navItems.map(({ label, icon: Icon }) => (
@@ -271,7 +432,9 @@ export default function Home() {
         <div className="sidebar-user">
           <div className="mini-avatar">林</div>
           <div><strong>林小满</strong><span>数据保存在当前浏览器</span></div>
-          <MoreHorizontal size={18} />
+          <button className="logout-button" onClick={logout} title="退出登录" aria-label="退出登录">
+            <LogOut size={17} />
+          </button>
         </div>
       </aside>
 
@@ -345,7 +508,7 @@ export default function Home() {
                   <textarea value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="例如：下班后恢复能量的几个小习惯" />
                   <div><span>优先使用 DeepSeek V4 Flash，未配置时自动回退本地生成</span><b>{topic.length}/200</b></div>
                 </div>
-                <PhonePreview note={selectedNote} />
+                <PhonePreview note={selectedNote} account={activeAccount} />
               </section>
             </>
           )}
@@ -410,7 +573,7 @@ export default function Home() {
                     </div>
                   </section>
                 ) : <section className="panel editor empty-state">点击“新建笔记”开始创作</section>}
-                <PhonePreview note={selectedNote} />
+                <PhonePreview note={selectedNote} account={activeAccount} />
               </div>
             </section>
           )}
@@ -522,12 +685,12 @@ function ScheduleStrip({ notes, onSelect }: { notes: Note[]; onSelect: (id: numb
   );
 }
 
-function PhonePreview({ note }: { note?: Note }) {
+function PhonePreview({ note, account }: { note?: Note; account: Account }) {
   return (
     <div className="phone-preview">
       <div className="phone">
         <div className="phone-top"><span>9:41</span><i /></div>
-        <div className="note-image"><span>慢慢生活</span><strong>把时间<br />还给自己</strong><small>慢慢生活家</small><i>✦</i></div>
+        <div className="note-image"><span>{account.category}</span><strong>把时间<br />还给自己</strong><small>{account.name}</small><i>✦</i></div>
         <div className="note-copy"><strong>{note?.title || "你的笔记标题会显示在这里"}</strong><p>{note?.body.slice(0, 78) || "开始写下一段真实、有用、让人心里一亮的内容……"}…</p><span>{note?.tags.map((tag) => `#${tag}`).join(" ")}</span></div>
         <div className="phone-actions"><Heart size={15} /><MessageCircle size={15} /><Star size={15} /><Send size={15} /></div>
       </div>

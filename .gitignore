@@ -1,9 +1,43 @@
-node_modules
-.next
-.open-next
-.wrangler
-*.log
-work
-.env.local
-.env.*.local
+# Dependencies
+node_modules/
+
+# Environment files and local credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+credentials*.json
+secrets*
+tokens*.json
+
+# Build output and caches
+.next/
+.open-next/
+_next/
+out/
+dist/
+build/
+.cache/
+.turbo/
+.wrangler/
+coverage/
 *.tsbuildinfo
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+*.swp
+*.swo
+*.bak
+*.orig
+tmp/
+temp/
+work/
+outputs/
+.DS_Store
+Thumbs.db
