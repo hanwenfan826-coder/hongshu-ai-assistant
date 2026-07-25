@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "build:worker": "opennextjs-cloudflare build"
+    "build:worker": "opennextjs-cloudflare build && node scripts/patch-worker-require.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
@@ -19,6 +19,6 @@
     "@types/react": "^19.0.3",
     "@types/react-dom": "^19.0.2",
     "typescript": "^5.7.2",
-    "wrangler": "4.28.1"
+    "wrangler": "4.114.0"
   }
 }
