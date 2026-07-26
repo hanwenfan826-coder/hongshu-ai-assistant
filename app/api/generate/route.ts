@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { supabaseRest } from "@/lib/supabase-rest";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
@@ -114,18 +114,20 @@ export async function POST(request: Request) {
     };
 
     try {
-      await supabaseRest("generation_logs", {
-        method: "POST",
-        prefer: "return=minimal",
-        body: [{
+      const supabase = await createSupabaseServerClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const { error } = await supabase.from("generation_logs").insert({
+          user_id: user.id,
           topic,
           tone,
           title: output.title,
           body: output.body,
           tags: output.tags,
           model,
-        }],
-      });
+        });
+        if (error) throw error;
+      }
     } catch (logError) {
       console.warn("Generation log could not be saved", logError);
     }

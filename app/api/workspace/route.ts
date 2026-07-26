@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { getSupabaseConfig, supabaseRest } from "@/lib/supabase-rest";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+
+export const dynamic = "force-dynamic";
 
 type Account = {
   id: string;
@@ -93,36 +95,63 @@ function cleanPayload(value: unknown): WorkspacePayload {
   return payload as WorkspacePayload;
 }
 
+function databaseAccountId(userId: string, accountId: string) {
+  const cleanId = accountId.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 120) || crypto.randomUUID();
+  return `${userId}:${cleanId}`;
+}
+
+function clientAccountId(userId: string, accountId: string) {
+  const prefix = `${userId}:`;
+  return accountId.startsWith(prefix) ? accountId.slice(prefix.length) : accountId;
+}
+
+async function authenticatedClient() {
+  const supabase = await createSupabaseServerClient();
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (error || !user) return { supabase, user: null };
+  return { supabase, user };
+}
+
 export async function GET() {
-  if (!getSupabaseConfig().ready) {
-    return NextResponse.json({ configured: false, accounts: [], workspaces: {} });
-  }
+  const { supabase, user } = await authenticatedClient();
+  if (!user) return NextResponse.json({ error: "登录状态已失效。" }, { status: 401 });
 
   try {
-    const [profiles, accountRows, ideaRows, noteRows] = await Promise.all([
-      supabaseRest<Array<{ name: string; email: string; bio: string; avatar: string }>>(
-        "profiles?id=eq.owner&select=name,email,bio,avatar&limit=1",
-      ),
-      supabaseRest<AccountRow[]>("accounts?select=*&order=sort_order.asc"),
-      supabaseRest<IdeaRow[]>("ideas?select=*&order=id.desc"),
-      supabaseRest<NoteRow[]>("notes?select=*&order=id.desc"),
+    const [profiles, accountsResult, ideasResult, notesResult] = await Promise.all([
+      supabase.from("profiles").select("name,email,bio,avatar").eq("user_id", user.id).limit(1),
+      supabase.from("accounts").select("*").eq("user_id", user.id).order("sort_order", { ascending: true }),
+      supabase.from("ideas").select("*").eq("user_id", user.id).order("id", { ascending: false }),
+      supabase.from("notes").select("*").eq("user_id", user.id).order("id", { ascending: false }),
     ]);
 
-    const accounts = accountRows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      category: row.category,
-      avatar: row.avatar,
-      color: row.color,
-      platformHandle: row.platform_handle,
-      positioning: row.positioning,
-      audience: row.audience,
-      voice: row.voice,
-    }));
+    const error = profiles.error || accountsResult.error || ideasResult.error || notesResult.error;
+    if (error) throw error;
+
+    const accountRows = (accountsResult.data || []) as AccountRow[];
+    const ideaRows = (ideasResult.data || []) as IdeaRow[];
+    const noteRows = (notesResult.data || []) as NoteRow[];
+    const dbToClientId = new Map<string, string>();
+    const accounts = accountRows.map((row) => {
+      const id = clientAccountId(user.id, row.id);
+      dbToClientId.set(row.id, id);
+      return {
+        id,
+        name: row.name,
+        category: row.category,
+        avatar: row.avatar,
+        color: row.color,
+        platformHandle: row.platform_handle,
+        positioning: row.positioning,
+        audience: row.audience,
+        voice: row.voice,
+      };
+    });
+
     const workspaces: WorkspacePayload["workspaces"] = {};
     for (const account of accounts) workspaces[account.id] = { ideas: [], notes: [] };
     for (const row of ideaRows) {
-      workspaces[row.account_id]?.ideas.push({
+      const accountId = dbToClientId.get(row.account_id) || clientAccountId(user.id, row.account_id);
+      workspaces[accountId]?.ideas.push({
         id: row.id,
         title: row.title,
         tag: row.tag,
@@ -131,7 +160,8 @@ export async function GET() {
       });
     }
     for (const row of noteRows) {
-      workspaces[row.account_id]?.notes.push({
+      const accountId = dbToClientId.get(row.account_id) || clientAccountId(user.id, row.account_id);
+      workspaces[accountId]?.notes.push({
         id: row.id,
         title: row.title,
         body: row.body,
@@ -147,7 +177,9 @@ export async function GET() {
 
     return NextResponse.json({
       configured: true,
-      profile: profiles[0] || null,
+      userId: user.id,
+      email: user.email || "",
+      profile: profiles.data?.[0] || null,
       accounts,
       workspaces,
     });
@@ -158,40 +190,46 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  if (!getSupabaseConfig().ready) {
-    return NextResponse.json({ error: "Supabase 尚未配置" }, { status: 503 });
-  }
+  const { supabase, user } = await authenticatedClient();
+  if (!user) return NextResponse.json({ error: "登录状态已失效。" }, { status: 401 });
 
   try {
     const payload = cleanPayload(await request.json());
     const accountIds = new Set(payload.accounts.map((account) => account.id));
     if (accountIds.size !== payload.accounts.length) throw new Error("Duplicate account id");
 
-    await supabaseRest("profiles?on_conflict=id", {
-      method: "POST",
-      prefer: "resolution=merge-duplicates,return=minimal",
-      body: [{
-        id: "owner",
-        name: payload.profile.name.slice(0, 100),
-        email: payload.profile.email.slice(0, 320),
-        bio: payload.profile.bio.slice(0, 500),
-        avatar: payload.profile.avatar,
-      }],
-    });
+    const { error: profileError } = await supabase.from("profiles").upsert({
+      id: user.id,
+      user_id: user.id,
+      name: payload.profile.name.slice(0, 100),
+      email: user.email || "",
+      bio: payload.profile.bio.slice(0, 500),
+      avatar: payload.profile.avatar,
+    }, { onConflict: "user_id" });
+    if (profileError) throw profileError;
 
-    const existing = await supabaseRest<Array<{ id: string }>>("accounts?select=id");
-    for (const row of existing) {
-      if (!accountIds.has(row.id)) {
-        await supabaseRest(`accounts?id=eq.${encodeURIComponent(row.id)}`, { method: "DELETE" });
-      }
+    const { data: existing, error: existingError } = await supabase
+      .from("accounts")
+      .select("id")
+      .eq("user_id", user.id);
+    if (existingError) throw existingError;
+
+    const desiredDatabaseIds = new Set(
+      payload.accounts.map((account) => databaseAccountId(user.id, account.id)),
+    );
+    const idsToDelete = (existing || [])
+      .map((row) => row.id as string)
+      .filter((id) => !desiredDatabaseIds.has(id));
+    if (idsToDelete.length) {
+      const { error } = await supabase.from("accounts").delete().in("id", idsToDelete);
+      if (error) throw error;
     }
 
     if (payload.accounts.length) {
-      await supabaseRest("accounts?on_conflict=id", {
-        method: "POST",
-        prefer: "resolution=merge-duplicates,return=minimal",
-        body: payload.accounts.map((account, index) => ({
-          id: account.id,
+      const { error } = await supabase.from("accounts").upsert(
+        payload.accounts.map((account, index) => ({
+          id: databaseAccountId(user.id, account.id),
+          user_id: user.id,
           name: account.name.slice(0, 100),
           category: account.category.slice(0, 100),
           avatar: account.avatar.slice(0, 20),
@@ -202,7 +240,9 @@ export async function PUT(request: Request) {
           voice: (account.voice || "").slice(0, 100),
           sort_order: index,
         })),
-      });
+        { onConflict: "id" },
+      );
+      if (error) throw error;
     }
 
     for (const account of payload.accounts) {
@@ -210,30 +250,32 @@ export async function PUT(request: Request) {
       if (workspace.ideas.length > 2000 || workspace.notes.length > 2000) {
         throw new Error("Workspace is too large");
       }
-      const accountFilter = encodeURIComponent(account.id);
-      await Promise.all([
-        supabaseRest(`ideas?account_id=eq.${accountFilter}`, { method: "DELETE" }),
-        supabaseRest(`notes?account_id=eq.${accountFilter}`, { method: "DELETE" }),
+
+      const accountId = databaseAccountId(user.id, account.id);
+      const [ideasDelete, notesDelete] = await Promise.all([
+        supabase.from("ideas").delete().eq("user_id", user.id).eq("account_id", accountId),
+        supabase.from("notes").delete().eq("user_id", user.id).eq("account_id", accountId),
       ]);
+      if (ideasDelete.error || notesDelete.error) throw ideasDelete.error || notesDelete.error;
+
       if (workspace.ideas.length) {
-        await supabaseRest("ideas", {
-          method: "POST",
-          prefer: "return=minimal",
-          body: workspace.ideas.map((idea) => ({
-            account_id: account.id,
+        const { error } = await supabase.from("ideas").insert(
+          workspace.ideas.map((idea) => ({
+            user_id: user.id,
+            account_id: accountId,
             title: idea.title.slice(0, 500),
             tag: idea.tag.slice(0, 100),
             heat: Math.max(0, Math.min(100, Number(idea.heat) || 0)),
             saved: Boolean(idea.saved),
           })),
-        });
+        );
+        if (error) throw error;
       }
       if (workspace.notes.length) {
-        await supabaseRest("notes", {
-          method: "POST",
-          prefer: "return=minimal",
-          body: workspace.notes.map((note) => ({
-            account_id: account.id,
+        const { error } = await supabase.from("notes").insert(
+          workspace.notes.map((note) => ({
+            user_id: user.id,
+            account_id: accountId,
             title: note.title.slice(0, 500),
             body: note.body,
             tags: note.tags.slice(0, 50),
@@ -243,7 +285,8 @@ export async function PUT(request: Request) {
             likes: Math.max(0, Number(note.likes) || 0),
             comments: Math.max(0, Number(note.comments) || 0),
           })),
-        });
+        );
+        if (error) throw error;
       }
     }
 

@@ -1,16 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
-import { authCookie } from "@/lib/auth";
+import { NextResponse } from "next/server";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
-export async function POST(request: NextRequest) {
+export const dynamic = "force-dynamic";
+
+export async function POST() {
+  try {
+    const supabase = await createSupabaseServerClient();
+    await supabase.auth.signOut();
+  } catch {
+    // Returning success still lets expired local sessions reach the login page.
+  }
   const response = NextResponse.json({ ok: true });
-  response.cookies.set({
-    name: authCookie.name,
-    value: "",
-    httpOnly: true,
-    secure: request.nextUrl.protocol === "https:",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  response.headers.set("Cache-Control", "private, no-store");
   return response;
 }

@@ -1,29 +1,66 @@
+import { createServerClient } from "@supabase/ssr";
 import { NextRequest, NextResponse } from "next/server";
-import { authCookie, verifySessionToken } from "@/lib/auth";
+import { getSupabasePublicConfig } from "@/lib/supabase/config";
 
 export async function middleware(request: NextRequest) {
+  const config = getSupabasePublicConfig();
   const pathname = request.nextUrl.pathname;
   const isLoginPage = pathname === "/login";
-  const session = await verifySessionToken(request.cookies.get(authCookie.name)?.value);
+  let response = NextResponse.next({ request });
 
-  if (isLoginPage && session) {
-    return NextResponse.redirect(new URL("/", request.url));
+  if (!config.ready) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Supabase Auth 尚未配置。" }, { status: 503 });
+    }
+    return isLoginPage ? response : NextResponse.redirect(new URL("/login", request.url));
   }
 
-  if (!isLoginPage && !session) {
+  const supabase = createServerClient(config.url, config.publishableKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(cookiesToSet, headers) {
+        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+        response = NextResponse.next({ request });
+        cookiesToSet.forEach(({ name, value, options }) => {
+          response.cookies.set(name, value, options);
+        });
+        Object.entries(headers).forEach(([key, value]) => response.headers.set(key, value));
+      },
+    },
+  });
+
+  const { data: { user } } = await supabase.auth.getUser();
+
+  if (isLoginPage && user) {
+    const redirect = NextResponse.redirect(new URL("/", request.url));
+    response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
+    redirect.headers.set("Cache-Control", "private, no-store");
+    return redirect;
+  }
+
+  if (!isLoginPage && !user) {
     if (pathname.startsWith("/api/")) {
-      return NextResponse.json({ error: "请先登录后再使用此功能。" }, { status: 401 });
+      const unauthorized = NextResponse.json({ error: "请先登录后再使用此功能。" }, { status: 401 });
+      response.cookies.getAll().forEach((cookie) => unauthorized.cookies.set(cookie));
+      unauthorized.headers.set("Cache-Control", "private, no-store");
+      return unauthorized;
     }
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
-    return NextResponse.redirect(loginUrl);
+    const redirect = NextResponse.redirect(loginUrl);
+    response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
+    redirect.headers.set("Cache-Control", "private, no-store");
+    return redirect;
   }
 
-  return NextResponse.next();
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
 }
 
 export const config = {
   matcher: [
-    "/((?!_next/|favicon.ico|robots.txt|sitemap.xml|api/auth).*)",
+    "/((?!_next/|favicon.ico|robots.txt|sitemap.xml|api/auth|auth/).*)",
   ],
 };

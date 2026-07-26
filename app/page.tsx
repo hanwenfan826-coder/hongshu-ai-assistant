@@ -121,6 +121,8 @@ function workspaceKey(accountId: string, type: "ideas" | "notes") {
 type WorkspaceBundle = { ideas: Idea[]; notes: Note[] };
 type CloudWorkspaceResponse = {
   configured: boolean;
+  userId: string;
+  email: string;
   profile?: UserProfile | null;
   accounts: Account[];
   workspaces: Record<string, WorkspaceBundle>;
@@ -194,29 +196,48 @@ export default function Home() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const workspaceCache = useRef<Record<string, WorkspaceBundle>>({});
   const cloudSyncTimer = useRef<number | null>(null);
+  const storageScope = useRef("hongshu-user-offline-");
   const [cloudReady, setCloudReady] = useState(false);
+  const [securityAction, setSecurityAction] = useState<"password" | "delete" | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securityError, setSecurityError] = useState("");
+
+  function localWorkspaceKey(accountId: string, type: "ideas" | "notes") {
+    return `${storageScope.current}${workspaceKey(accountId, type)}`;
+  }
 
   useEffect(() => {
     async function hydrateWorkspace() {
-      const storedAccounts = readStored("hongshu-accounts", seedAccounts);
-      const storedActiveId = window.localStorage.getItem("hongshu-active-account");
+      let cloud: CloudWorkspaceResponse | null = null;
+      try {
+        const response = await fetch("/api/workspace", { cache: "no-store" });
+        if (response.ok) cloud = await response.json() as CloudWorkspaceResponse;
+      } catch {
+        // User-scoped local storage remains the offline fallback.
+      }
+
+      storageScope.current = `hongshu-user-${cloud?.userId || "offline"}-`;
+      const scopedKey = (key: string) => `${storageScope.current}${key}`;
+      const storedAccounts = readStored(scopedKey("accounts"), seedAccounts);
+      const storedActiveId = window.localStorage.getItem(scopedKey("active-account"));
       const initialAccountId = storedAccounts.some((account) => account.id === storedActiveId)
         ? storedActiveId as string
         : storedAccounts[0]?.id || seedAccounts[0].id;
-      const storedProfile = readStored("hongshu-user-profile", defaultUserProfile);
+      const storedProfile = readStored(scopedKey("profile"), {
+        ...defaultUserProfile,
+        email: cloud?.email || defaultUserProfile.email,
+      });
       const localWorkspaces: Record<string, WorkspaceBundle> = {};
 
       for (const account of storedAccounts) {
         const seeds = seedWorkspace(account.id);
-        const legacyIdeas = account.id === seedAccounts[0].id
-          ? readStored("hongshu-ideas", seeds.ideas)
-          : seeds.ideas;
-        const legacyNotes = account.id === seedAccounts[0].id
-          ? readStored("hongshu-notes", seeds.notes)
-          : seeds.notes;
         localWorkspaces[account.id] = {
-          ideas: readStored(workspaceKey(account.id, "ideas"), legacyIdeas),
-          notes: readStored(workspaceKey(account.id, "notes"), legacyNotes),
+          ideas: readStored(scopedKey(workspaceKey(account.id, "ideas")), seeds.ideas),
+          notes: readStored(scopedKey(workspaceKey(account.id, "notes")), seeds.notes),
         };
       }
 
@@ -226,32 +247,25 @@ export default function Home() {
       let nextProfile = storedProfile;
       let nextWorkspaces = localWorkspaces;
 
-      try {
-        const response = await fetch("/api/workspace", { cache: "no-store" });
-        if (response.ok) {
-          const cloud = await response.json() as CloudWorkspaceResponse;
-          if (cloud.configured && cloud.accounts.length) {
-            nextAccounts = cloud.accounts;
-            nextAccountId = cloud.accounts.some((account) => account.id === storedActiveId)
-              ? storedActiveId as string
-              : cloud.accounts[0].id;
-            nextProfile = cloud.profile || storedProfile;
-            nextWorkspaces = cloud.workspaces;
-            workspaceCache.current = cloud.workspaces;
-          } else if (cloud.configured) {
-            await fetch("/api/workspace", {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                profile: storedProfile,
-                accounts: storedAccounts,
-                workspaces: localWorkspaces,
-              }),
-            });
-          }
-        }
-      } catch {
-        // Local storage remains the offline fallback.
+      if (cloud?.configured && cloud.accounts.length) {
+        nextAccounts = cloud.accounts;
+        nextAccountId = cloud.accounts.some((account) => account.id === storedActiveId)
+          ? storedActiveId as string
+          : cloud.accounts[0].id;
+        nextProfile = cloud.profile || { ...storedProfile, email: cloud.email };
+        nextWorkspaces = cloud.workspaces;
+        workspaceCache.current = cloud.workspaces;
+      } else if (cloud?.configured) {
+        nextProfile = { ...storedProfile, email: cloud.email };
+        await fetch("/api/workspace", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profile: nextProfile,
+            accounts: storedAccounts,
+            workspaces: localWorkspaces,
+          }),
+        });
       }
 
       const activeWorkspace = nextWorkspaces[nextAccountId] || { ideas: [], notes: [] };
@@ -272,15 +286,16 @@ export default function Home() {
   useEffect(() => {
     if (!hydrated) return;
     workspaceCache.current[activeAccountId] = { ideas, notes };
-    localStorage.setItem("hongshu-accounts", JSON.stringify(accounts));
-    localStorage.setItem("hongshu-active-account", activeAccountId);
-    localStorage.setItem(workspaceKey(activeAccountId, "ideas"), JSON.stringify(ideas));
-    localStorage.setItem(workspaceKey(activeAccountId, "notes"), JSON.stringify(notes));
+    const scopedKey = (key: string) => `${storageScope.current}${key}`;
+    localStorage.setItem(scopedKey("accounts"), JSON.stringify(accounts));
+    localStorage.setItem(scopedKey("active-account"), activeAccountId);
+    localStorage.setItem(scopedKey(workspaceKey(activeAccountId, "ideas")), JSON.stringify(ideas));
+    localStorage.setItem(scopedKey(workspaceKey(activeAccountId, "notes")), JSON.stringify(notes));
   }, [accounts, activeAccountId, ideas, notes, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
-    localStorage.setItem("hongshu-user-profile", JSON.stringify(userProfile));
+    localStorage.setItem(`${storageScope.current}profile`, JSON.stringify(userProfile));
   }, [userProfile, hydrated]);
 
   useEffect(() => {
@@ -333,8 +348,8 @@ export default function Home() {
     workspaceCache.current[activeAccountId] = { ideas, notes };
     const seeds = seedWorkspace(accountId);
     const cached = workspaceCache.current[accountId];
-    const nextIdeas = cached?.ideas || readStored(workspaceKey(accountId, "ideas"), seeds.ideas);
-    const nextNotes = cached?.notes || readStored(workspaceKey(accountId, "notes"), seeds.notes);
+    const nextIdeas = cached?.ideas || readStored(localWorkspaceKey(accountId, "ideas"), seeds.ideas);
+    const nextNotes = cached?.notes || readStored(localWorkspaceKey(accountId, "notes"), seeds.notes);
     const nextAccount = accounts.find((account) => account.id === accountId);
 
     setActiveAccountId(accountId);
@@ -416,15 +431,15 @@ export default function Home() {
     const cachedSource = workspaceCache.current[source.id];
     const sourceIdeas = source.id === activeAccountId
       ? ideas
-      : cachedSource?.ideas || readStored(workspaceKey(source.id, "ideas"), seeds.ideas);
+      : cachedSource?.ideas || readStored(localWorkspaceKey(source.id, "ideas"), seeds.ideas);
     const sourceNotes = source.id === activeAccountId
       ? notes
-      : cachedSource?.notes || readStored(workspaceKey(source.id, "notes"), seeds.notes);
+      : cachedSource?.notes || readStored(localWorkspaceKey(source.id, "notes"), seeds.notes);
     const copiedIdeas = JSON.parse(JSON.stringify(sourceIdeas)) as Idea[];
     const copiedNotes = JSON.parse(JSON.stringify(sourceNotes)) as Note[];
 
-    localStorage.setItem(workspaceKey(id, "ideas"), JSON.stringify(copiedIdeas));
-    localStorage.setItem(workspaceKey(id, "notes"), JSON.stringify(copiedNotes));
+    localStorage.setItem(localWorkspaceKey(id, "ideas"), JSON.stringify(copiedIdeas));
+    localStorage.setItem(localWorkspaceKey(id, "notes"), JSON.stringify(copiedNotes));
     workspaceCache.current[id] = { ideas: copiedIdeas, notes: copiedNotes };
     setAccounts((old) => [...old, account]);
     setActiveAccountId(id);
@@ -443,8 +458,8 @@ export default function Home() {
     if (!window.confirm(`确定删除「${account.name}」吗？该账号的本地选题、笔记和数据将一并删除。`)) return;
 
     const remaining = accounts.filter((item) => item.id !== account.id);
-    localStorage.removeItem(workspaceKey(account.id, "ideas"));
-    localStorage.removeItem(workspaceKey(account.id, "notes"));
+    localStorage.removeItem(localWorkspaceKey(account.id, "ideas"));
+    localStorage.removeItem(localWorkspaceKey(account.id, "notes"));
     delete workspaceCache.current[account.id];
     setAccounts(remaining);
 
@@ -452,8 +467,8 @@ export default function Home() {
       const nextAccount = remaining[0];
       const seeds = seedWorkspace(nextAccount.id);
       const cached = workspaceCache.current[nextAccount.id];
-      const nextIdeas = cached?.ideas || readStored(workspaceKey(nextAccount.id, "ideas"), seeds.ideas);
-      const nextNotes = cached?.notes || readStored(workspaceKey(nextAccount.id, "notes"), seeds.notes);
+      const nextIdeas = cached?.ideas || readStored(localWorkspaceKey(nextAccount.id, "ideas"), seeds.ideas);
+      const nextNotes = cached?.notes || readStored(localWorkspaceKey(nextAccount.id, "notes"), seeds.notes);
       setActiveAccountId(nextAccount.id);
       setIdeas(nextIdeas);
       setNotes(nextNotes);
@@ -607,6 +622,68 @@ export default function Home() {
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     window.location.assign("/login");
+  }
+
+  function resetSecurityForm() {
+    setSecurityAction(null);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setDeleteConfirmation("");
+    setSecurityError("");
+  }
+
+  async function changeLoginPassword(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (securityBusy) return;
+    if (newPassword !== confirmNewPassword) {
+      setSecurityError("两次输入的新密码不一致。");
+      return;
+    }
+
+    setSecurityBusy(true);
+    setSecurityError("");
+    try {
+      const response = await fetch("/api/auth/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "密码修改失败。");
+      resetSecurityForm();
+      notify("登录密码已安全更新");
+    } catch (error) {
+      setSecurityError(error instanceof Error ? error.message : "密码修改失败。");
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function deleteUserAccount(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (securityBusy) return;
+
+    setSecurityBusy(true);
+    setSecurityError("");
+    try {
+      const response = await fetch("/api/auth/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: currentPassword, confirmation: deleteConfirmation }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error || "账号注销失败。");
+
+      for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+        const key = localStorage.key(index);
+        if (key?.startsWith(storageScope.current)) localStorage.removeItem(key);
+      }
+      window.location.assign("/login?deleted=1");
+    } catch (error) {
+      setSecurityError(error instanceof Error ? error.message : "账号注销失败。");
+      setSecurityBusy(false);
+    }
   }
 
   const navItems = [
@@ -816,7 +893,10 @@ export default function Home() {
 
       {settingsOpen && (
         <div className="account-dialog-backdrop" onMouseDown={(event) => {
-          if (event.currentTarget === event.target) setSettingsOpen(false);
+          if (event.currentTarget === event.target) {
+            setSettingsOpen(false);
+            resetSecurityForm();
+          }
         }}>
           <section className="account-dialog settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-dialog-title">
             <header>
@@ -825,7 +905,7 @@ export default function Home() {
                 <h2 id="settings-dialog-title">账号设置</h2>
                 <p>管理登录安全、账号状态以及未来的数据同步方式。</p>
               </div>
-              <button type="button" onClick={() => setSettingsOpen(false)} aria-label="关闭账号设置"><X size={19} /></button>
+              <button type="button" onClick={() => { setSettingsOpen(false); resetSecurityForm(); }} aria-label="关闭账号设置"><X size={19} /></button>
             </header>
             <div className="settings-body">
               <section className="settings-account-summary">
@@ -837,13 +917,28 @@ export default function Home() {
               <section className="settings-group">
                 <div className="settings-group-heading">
                   <div><span>SECURITY</span><h3>账号与安全</h3></div>
-                  <p>创作数据已接入数据库；密码修改与账号注销将在身份系统接入后开放。</p>
+                  <p>账号由 Supabase Auth 管理，敏感操作需要再次验证当前密码。</p>
                 </div>
                 <article className="settings-row">
                   <div className="settings-row-icon"><KeyRound size={18} /></div>
-                  <div><strong>修改登录密码</strong><span>身份系统接入后，将通过验证当前密码来安全更新。</span></div>
-                  <button type="button" disabled>暂不可用</button>
+                  <div><strong>修改登录密码</strong><span>验证当前密码后安全更新，至少需要 8 位。</span></div>
+                  <button type="button" onClick={() => {
+                    resetSecurityForm();
+                    setSecurityAction("password");
+                  }}>修改密码</button>
                 </article>
+                {securityAction === "password" && (
+                  <form className="security-editor" onSubmit={changeLoginPassword}>
+                    <label><span>当前密码</span><input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /></label>
+                    <label><span>新密码</span><input type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required /></label>
+                    <label><span>确认新密码</span><input type="password" autoComplete="new-password" minLength={8} value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} required /></label>
+                    {securityError && <p role="alert">{securityError}</p>}
+                    <footer>
+                      <button type="button" onClick={resetSecurityForm}>取消</button>
+                      <button type="submit" className="primary" disabled={securityBusy}>{securityBusy ? "正在更新…" : "确认修改"}</button>
+                    </footer>
+                  </form>
+                )}
                 <article className="settings-row">
                   <div className="settings-row-icon"><LogOut size={18} /></div>
                   <div><strong>退出当前账号</strong><span>清除本机登录状态，不会删除创作数据。</span></div>
@@ -851,9 +946,24 @@ export default function Home() {
                 </article>
                 <article className="settings-row danger">
                   <div className="settings-row-icon"><UserX size={18} /></div>
-                  <div><strong>注销账号</strong><span>永久删除账号与云端数据；身份系统接入后才会开放。</span></div>
-                  <button type="button" disabled>暂不可用</button>
+                  <div><strong>注销账号</strong><span>永久删除 Supabase 账号及其全部云端数据，此操作无法恢复。</span></div>
+                  <button type="button" onClick={() => {
+                    resetSecurityForm();
+                    setSecurityAction("delete");
+                  }}>注销账号</button>
                 </article>
+                {securityAction === "delete" && (
+                  <form className="security-editor danger-editor" onSubmit={deleteUserAccount}>
+                    <div className="security-warning"><UserX size={17} /><span><strong>这是不可撤销的操作</strong>账号档案、选题、笔记和生成记录都会永久删除。</span></div>
+                    <label><span>当前密码</span><input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /></label>
+                    <label><span>输入“永久注销”确认</span><input value={deleteConfirmation} onChange={(event) => setDeleteConfirmation(event.target.value)} placeholder="永久注销" required /></label>
+                    {securityError && <p role="alert">{securityError}</p>}
+                    <footer>
+                      <button type="button" onClick={resetSecurityForm}>取消</button>
+                      <button type="submit" className="danger-confirm" disabled={securityBusy || deleteConfirmation !== "永久注销"}>{securityBusy ? "正在注销…" : "永久注销账号"}</button>
+                    </footer>
+                  </form>
+                )}
               </section>
 
               <section className="settings-group">

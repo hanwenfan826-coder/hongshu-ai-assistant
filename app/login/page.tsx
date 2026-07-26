@@ -1,6 +1,9 @@
 "use client";
 
-import { ArrowRight, Eye, EyeOff, Feather, LockKeyhole, Mail, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  ArrowRight, Eye, EyeOff, Feather, LockKeyhole, Mail,
+  ShieldCheck, Sparkles, UserRound,
+} from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 
 function safeNextPath() {
@@ -10,37 +13,65 @@ function safeNextPath() {
 }
 
 export default function LoginPage() {
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberEmail, setRememberEmail] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
   useEffect(() => {
     setEmail(window.localStorage.getItem("hongshu-login-email") || "");
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("error") === "confirmation") {
+      setError("邮箱确认链接无效或已过期，请重新注册。");
+    }
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) return;
+    if (mode === "signup" && password !== confirmPassword) {
+      setError("两次输入的密码不一致。");
+      return;
+    }
+
     setSubmitting(true);
     setError("");
+    setSuccess("");
 
     try {
-      const response = await fetch("/api/auth/login", {
+      const response = await fetch(mode === "login" ? "/api/auth/login" : "/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, name }),
       });
-      const result = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(result.error || "登录失败，请稍后再试。");
+      const result = await response.json() as {
+        error?: string;
+        signedIn?: boolean;
+        message?: string;
+      };
+      if (!response.ok) {
+        throw new Error(result.error || `${mode === "login" ? "登录" : "注册"}失败，请稍后再试。`);
+      }
 
       if (rememberEmail) window.localStorage.setItem("hongshu-login-email", email.trim());
       else window.localStorage.removeItem("hongshu-login-email");
-      window.location.assign(safeNextPath());
+
+      if (mode === "login" || result.signedIn) {
+        window.location.assign(safeNextPath());
+      } else {
+        setSuccess(result.message || "注册成功，请打开邮箱确认后再登录。");
+        setMode("login");
+        setPassword("");
+        setConfirmPassword("");
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "登录失败，请稍后再试。");
+      setError(reason instanceof Error ? reason.message : "请求失败，请稍后再试。");
     } finally {
       setSubmitting(false);
     }
@@ -74,39 +105,88 @@ export default function LoginPage() {
       <section className="login-panel">
         <div className="login-form-wrap">
           <div className="login-mobile-brand"><Feather size={18} /> 红薯生长局</div>
-          <span className="login-welcome">WELCOME BACK</span>
-          <h2>欢迎回来</h2>
-          <p className="login-intro">登录你的创作工作台，继续把灵感变成作品。</p>
+          <span className="login-welcome">{mode === "login" ? "WELCOME BACK" : "CREATE ACCOUNT"}</span>
+          <h2>{mode === "login" ? "欢迎回来" : "创建账号"}</h2>
+          <p className="login-intro">
+            {mode === "login"
+              ? "登录你的创作工作台，继续把灵感变成作品。"
+              : "注册独立账号，你的内容将与其他用户完全隔离。"}
+          </p>
 
           <form onSubmit={submit}>
+            {mode === "signup" && (
+              <label className="login-field">
+                <span>你的昵称</span>
+                <div>
+                  <UserRound size={18} />
+                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder="请输入昵称" maxLength={24} required />
+                </div>
+              </label>
+            )}
             <label className="login-field">
               <span>登录邮箱</span>
-              <div><Mail size={18} /><input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="请输入管理员邮箱" required /></div>
+              <div>
+                <Mail size={18} />
+                <input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="请输入邮箱" required />
+              </div>
             </label>
             <label className="login-field">
-              <span>登录密码</span>
+              <span>{mode === "login" ? "登录密码" : "设置密码"}</span>
               <div>
                 <LockKeyhole size={18} />
-                <input type={showPassword ? "text" : "password"} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="请输入登录密码" required />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder={mode === "login" ? "请输入登录密码" : "至少 8 位密码"}
+                  minLength={8}
+                  required
+                />
                 <button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? "隐藏密码" : "显示密码"}>
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
             </label>
 
-            <label className="remember-email">
-              <input type="checkbox" checked={rememberEmail} onChange={(event) => setRememberEmail(event.target.checked)} />
-              <span>记住我的邮箱</span>
-            </label>
+            {mode === "signup" && (
+              <label className="login-field">
+                <span>确认密码</span>
+                <div>
+                  <LockKeyhole size={18} />
+                  <input type={showPassword ? "text" : "password"} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="请再次输入密码" minLength={8} required />
+                </div>
+              </label>
+            )}
+
+            {mode === "login" && (
+              <label className="remember-email">
+                <input type="checkbox" checked={rememberEmail} onChange={(event) => setRememberEmail(event.target.checked)} />
+                <span>记住我的邮箱</span>
+              </label>
+            )}
 
             {error && <div className="login-error" role="alert">{error}</div>}
+            {success && <div className="login-success" role="status">{success}</div>}
 
             <button className="login-submit" type="submit" disabled={submitting}>
-              {submitting ? "正在登录…" : "进入工作台"} {!submitting && <ArrowRight size={18} />}
+              {submitting ? "正在处理…" : mode === "login" ? "进入工作台" : "创建云端账号"}
+              {!submitting && <ArrowRight size={18} />}
             </button>
           </form>
 
-          <div className="login-security"><ShieldCheck size={16} /><span>安全登录 · 会话信息仅保存在加密 Cookie 中</span></div>
+          <button
+            type="button"
+            className="login-switch"
+            onClick={() => {
+              setMode((value) => value === "login" ? "signup" : "login");
+              setError("");
+              setSuccess("");
+            }}
+          >
+            {mode === "login" ? "还没有账号？立即注册" : "已经有账号？返回登录"}
+          </button>
+          <div className="login-security"><ShieldCheck size={16} /><span>安全登录 · 会话由 Supabase Auth 加密管理</span></div>
         </div>
         <p className="login-copyright">© 2026 红薯生长局 · hongshugrowth.com</p>
       </section>
