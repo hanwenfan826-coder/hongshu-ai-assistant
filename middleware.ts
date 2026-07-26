@@ -61,6 +61,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/|favicon.ico|robots.txt|sitemap.xml|api/auth|auth/).*)",
+    "/((?!_next/|favicon.ico|robots.txt|sitemap.xml|hongshumiao-logo\\.png|api/auth|auth/).*)",
   ],
 };

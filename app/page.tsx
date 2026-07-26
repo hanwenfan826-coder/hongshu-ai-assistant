@@ -2,16 +2,28 @@
 
 import {
   ArrowUpRight, BarChart3, CalendarDays, Check, ChevronDown, CirclePlus,
-  Camera, Clock3, Compass, Copy, Database, Download, Eye, Feather, Flame, Heart,
+  BookOpenText, Camera, Clock3, Compass, Copy, Database, Download, ExternalLink, Eye, Flame, Globe2, Heart,
   Image as ImageIcon, KeyRound, LayoutGrid, Lightbulb, LogOut, Menu, MessageCircle,
-  PenLine, Plus, Save, Search, Send, Settings, ShieldCheck, Sparkles, Star, Trash2,
+  LoaderCircle, PenLine, Plus, Save, Search, Send, Settings, ShieldCheck, Sparkles, Star, Trash2,
   TrendingUp, UserRound, UserX,
   WandSparkles, X,
 } from "lucide-react";
+import Image from "next/image";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 type NoteStatus = "草稿" | "待发布" | "已发布";
 type Idea = { id: number; title: string; tag: string; heat: number; saved: boolean };
+type ResearchSource = {
+  id: number; title: string; url: string; website: string; snippet: string;
+  date: string; icon: string; platform: string;
+};
+type ResearchIdea = {
+  title: string; tag: string; heat: number; rationale: string; angle: string; sourceIds: number[];
+};
+type ResearchResult = {
+  query: string; platform: string; recency: string; provider: string; searchedAt: string;
+  summary: string; trends: string[]; audienceNeeds: string[]; ideas: ResearchIdea[]; sources: ResearchSource[];
+};
 type Note = {
   id: number; title: string; body: string; tags: string[]; status: NoteStatus;
   scheduledAt: string; createdAt: string; views: number; likes: number; comments: number;
@@ -188,6 +200,12 @@ export default function Home() {
   const [search, setSearch] = useState("");
   const [topic, setTopic] = useState("下班后的两小时，可以怎么过？");
   const [newIdea, setNewIdea] = useState("");
+  const [researchPlatform, setResearchPlatform] = useState<"all" | "weibo" | "news">("all");
+  const [researchRecency, setResearchRecency] = useState<"all" | "week" | "month" | "year">("month");
+  const [researchResult, setResearchResult] = useState<ResearchResult | null>(null);
+  const [researching, setResearching] = useState(false);
+  const [researchError, setResearchError] = useState("");
+  const [researchSetupUrl, setResearchSetupUrl] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile>(defaultUserProfile);
@@ -544,6 +562,66 @@ export default function Home() {
       id: Date.now() + index, title, tag, heat: 94 - index * 4, saved: false,
     })));
     notify("灵感库已刷新");
+  }
+
+  async function researchIdeas() {
+    const query = newIdea.trim();
+    if (!query || researching) return;
+    setResearching(true);
+    setResearchError("");
+    setResearchSetupUrl("");
+    try {
+      const response = await fetch("/api/inspiration/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query,
+          platform: researchPlatform,
+          recency: researchRecency,
+        }),
+      });
+      const result = await response.json() as ResearchResult & {
+        error?: string;
+        setupRequired?: boolean;
+        setupUrl?: string;
+      };
+      if (!response.ok) {
+        setResearchSetupUrl(result.setupRequired ? result.setupUrl || "" : "");
+        throw new Error(result.error || "搜索失败，请稍后重试。");
+      }
+      setResearchResult(result);
+      notify(`已找到 ${result.sources.length} 条来源并生成 ${result.ideas.length} 个选题`);
+    } catch (error) {
+      setResearchError(error instanceof Error ? error.message : "联网搜索失败，请稍后重试。");
+    } finally {
+      setResearching(false);
+    }
+  }
+
+  function saveResearchIdea(idea: ResearchIdea) {
+    setIdeas((old) => {
+      const existing = old.find((item) => item.title === idea.title);
+      if (existing) {
+        return old.map((item) => item.id === existing.id ? { ...item, saved: true } : item);
+      }
+      return [{
+        id: Date.now(),
+        title: idea.title,
+        tag: idea.tag,
+        heat: idea.heat,
+        saved: true,
+      }, ...old];
+    });
+    notify("选题及标题已收藏到灵感库");
+  }
+
+  function writeResearchIdea(idea: ResearchIdea) {
+    const sources = (researchResult?.sources || []).filter((source) => idea.sourceIds.includes(source.id));
+    const references = sources.length
+      ? `\n\n参考来源：\n${sources.map((source) => `[${source.id}] ${source.title}\n${source.url}`).join("\n\n")}`
+      : "";
+    const body = `选题研究说明：${idea.rationale}\n\n建议切入角度：${idea.angle}${references}\n\n—— 以下开始撰写正文 ——\n\n`;
+    createNote(idea.title, body, [idea.tag, "AI辅助选题"]);
   }
 
   function addIdea() {
@@ -984,8 +1062,10 @@ export default function Home() {
 
       <aside className={`sidebar ${mobileMenu ? "open" : ""}`}>
         <div className="brand">
-          <div className="brand-mark"><Feather size={19} /></div>
-          <div><strong>红薯生长局</strong><span>内容，让热爱发生</span></div>
+          <div className="brand-mark">
+            <Image src="/hongshumiao-logo.png" alt="红薯苗 Logo" width={40} height={40} priority />
+          </div>
+          <div><strong>红薯苗</strong><span>内容，让热爱发生</span></div>
           <button className="close-menu" onClick={() => setMobileMenu(false)} aria-label="关闭菜单"><X /></button>
         </div>
         <div className="account-switcher">
@@ -1144,17 +1224,69 @@ export default function Home() {
 
           {activeNav === "选题灵感" && (
             <section className="view-stack">
-              <PageTitle kicker="IDEA LIBRARY" title="选题灵感库" description="收集、收藏并把灵感直接转成可编辑笔记。" />
-              <div className="panel add-row">
-                <input value={newIdea} onChange={(e) => setNewIdea(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addIdea()} placeholder="输入一个你想写的选题…" />
-                <button onClick={addIdea}><CirclePlus size={17} />加入灵感库</button>
-                <button className="secondary" onClick={refreshIdeas}><Sparkles size={17} />智能换一批</button>
+              <PageTitle kicker="IDEA RESEARCH" title="联网选题灵感库" description="搜索公开资料，查看真实来源，再把趋势变成有依据的内容选题。" />
+              <div className="panel research-search">
+                <div className="research-search-main">
+                  <Search size={18} />
+                  <input
+                    value={newIdea}
+                    onChange={(event) => setNewIdea(event.target.value)}
+                    onKeyDown={(event) => event.key === "Enter" && void researchIdeas()}
+                    placeholder="输入关键词，例如：独居女生的周末生活"
+                    maxLength={60}
+                  />
+                  <button onClick={() => void researchIdeas()} disabled={researching || !newIdea.trim()}>
+                    {researching ? <LoaderCircle className="spin" size={17} /> : <Globe2 size={17} />}
+                    {researching ? "正在研究…" : "联网找灵感"}
+                  </button>
+                </div>
+                <div className="research-filters">
+                  <label>
+                    来源范围
+                    <select value={researchPlatform} onChange={(event) => setResearchPlatform(event.target.value as typeof researchPlatform)}>
+                      <option value="all">全网公开资料</option>
+                      <option value="weibo">微博内容</option>
+                      <option value="news">新闻资讯</option>
+                    </select>
+                  </label>
+                  <label>
+                    发布时间
+                    <select value={researchRecency} onChange={(event) => setResearchRecency(event.target.value as typeof researchRecency)}>
+                      <option value="week">最近7天</option>
+                      <option value="month">最近30天</option>
+                      <option value="year">最近1年</option>
+                      <option value="all">不限时间</option>
+                    </select>
+                  </label>
+                  <span>使用百度搜索获取链接，DeepSeek 负责分析；不会编造来源。</span>
+                </div>
               </div>
+
+              {researchError && (
+                <div className="research-error" role="alert">
+                  <div><strong>暂时无法联网研究</strong><span>{researchError}</span></div>
+                  {researchSetupUrl && <a href={researchSetupUrl} target="_blank" rel="noreferrer">配置百度搜索 <ExternalLink size={14} /></a>}
+                </div>
+              )}
+
+              {researchResult && (
+                <ResearchResults
+                  result={researchResult}
+                  savedTitles={new Set(ideas.filter((idea) => idea.saved).map((idea) => idea.title))}
+                  onSave={saveResearchIdea}
+                  onWrite={writeResearchIdea}
+                />
+              )}
+
               <section className="panel idea-library">
                 <div className="library-stats">
-                  <span>全部选题 <b>{ideas.length}</b></span>
+                  <span>我的选题 <b>{ideas.length}</b></span>
                   <span>已收藏 <b>{ideas.filter((idea) => idea.saved).length}</b></span>
                   <span>平均热度 <b>{Math.round(ideas.reduce((s, i) => s + i.heat, 0) / Math.max(ideas.length, 1))}</b></span>
+                  <div className="library-actions">
+                    <button onClick={addIdea} disabled={!newIdea.trim()}><CirclePlus size={14} />直接收藏关键词</button>
+                    <button onClick={refreshIdeas}><Sparkles size={14} />本地换一批</button>
+                  </div>
                 </div>
                 <IdeaList ideas={ideas} setIdeas={setIdeas} onWrite={ideaToNote} expanded />
               </section>
@@ -1256,7 +1388,7 @@ export default function Home() {
             </section>
           )}
 
-          <footer><div><span>红薯生长局</span><i>✦</i><span>让每一次分享，都有回响</span></div><p>数据仅保存在你的浏览器中。</p></footer>
+        <footer><div><span>红薯苗</span><i>✦</i><span>让每一次分享，都有回响</span></div><p>数据仅保存在你的浏览器中。</p></footer>
         </div>
       </section>
     </main>
@@ -1285,6 +1417,106 @@ function MetricCards({ metrics, notes }: { metrics: { views: number; interaction
       <article><div className="metric-icon lime"><MessageCircle /></div><div><span>总互动</span><strong>{formatNumber(metrics.interactions)}</strong></div><b className="up">实时汇总</b></article>
       <article><div className="metric-icon violet"><PenLine /></div><div><span>内容完成</span><strong>{metrics.completion}<small>%</small></strong></div><b className="neutral">{notes.length} 篇内容</b></article>
     </section>
+  );
+}
+
+function ResearchResults({
+  result,
+  savedTitles,
+  onSave,
+  onWrite,
+}: {
+  result: ResearchResult;
+  savedTitles: Set<string>;
+  onSave: (idea: ResearchIdea) => void;
+  onWrite: (idea: ResearchIdea) => void;
+}) {
+  const sourceById = new Map(result.sources.map((source) => [source.id, source]));
+  const searchedAt = new Date(result.searchedAt).toLocaleString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  return (
+    <>
+      <section className="panel research-overview">
+        <div className="research-overview-head">
+          <div>
+            <span className="section-kicker">AI RESEARCH BRIEF</span>
+            <h2>“{result.query}”选题研究简报</h2>
+          </div>
+          <span><Globe2 size={13} />{result.provider} · {searchedAt}</span>
+        </div>
+        <p>{result.summary}</p>
+        <div className="research-insights">
+          <div><strong>正在出现的趋势</strong>{result.trends.map((trend) => <span key={trend}>{trend}</span>)}</div>
+          <div><strong>读者可能需要</strong>{result.audienceNeeds.map((need) => <span key={need}>{need}</span>)}</div>
+        </div>
+      </section>
+
+      <div className="research-grid">
+        <section className="panel research-ideas">
+          <div className="research-section-head">
+            <div><span>AI TOPIC IDEAS</span><h2>基于来源生成的选题</h2></div>
+            <b>{result.ideas.length} 个建议</b>
+          </div>
+          <div className="research-idea-list">
+            {result.ideas.map((idea, index) => (
+              <article key={`${idea.title}-${index}`}>
+                <div className="research-idea-top">
+                  <span>{String(index + 1).padStart(2, "0")}</span>
+                  <div><i>{idea.tag}</i><b><Flame size={11} />热度 {idea.heat}</b></div>
+                </div>
+                <h3>{idea.title}</h3>
+                <p>{idea.rationale}</p>
+                <div className="idea-angle"><Sparkles size={13} /><span>{idea.angle}</span></div>
+                <div className="citation-row">
+                  <span>参考</span>
+                  {idea.sourceIds.map((sourceId) => {
+                    const source = sourceById.get(sourceId);
+                    return source ? (
+                      <a key={sourceId} href={source.url} target="_blank" rel="noreferrer" title={source.title}>[{sourceId}]</a>
+                    ) : null;
+                  })}
+                </div>
+                <div className="research-idea-actions">
+                  <button className={savedTitles.has(idea.title) ? "saved" : ""} onClick={() => onSave(idea)}>
+                    <Star size={14} fill={savedTitles.has(idea.title) ? "currentColor" : "none"} />
+                    {savedTitles.has(idea.title) ? "已收藏" : "收藏选题"}
+                  </button>
+                  <button onClick={() => onWrite(idea)}><PenLine size={14} />带资料去写笔记</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <aside className="panel research-sources">
+          <div className="research-section-head">
+            <div><span>SOURCE LIST</span><h2>引用来源</h2></div>
+            <b>{result.sources.length} 条</b>
+          </div>
+          <div className="source-list">
+            {result.sources.map((source) => (
+              <article key={source.id}>
+                <div className="source-number">{source.id}</div>
+                <div>
+                  <span>{source.platform}{source.date ? ` · ${source.date.slice(0, 10)}` : ""}</span>
+                  <h3>{source.title}</h3>
+                  {source.snippet && <p>{source.snippet}</p>}
+                  <a href={source.url} target="_blank" rel="noreferrer">
+                    {source.website}<ExternalLink size={12} />
+                  </a>
+                </div>
+              </article>
+            ))}
+          </div>
+          <div className="source-note"><BookOpenText size={14} />只保存标题、摘要与原文链接；请打开原文核对重要信息。</div>
+        </aside>
+      </div>
+    </>
   );
 }
 

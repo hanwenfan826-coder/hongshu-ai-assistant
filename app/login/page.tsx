@@ -1,9 +1,10 @@
 "use client";
 
 import {
-  ArrowRight, Eye, EyeOff, Feather, LockKeyhole, Mail,
+  ArrowRight, Eye, EyeOff, LockKeyhole, Mail,
   ShieldCheck, Sparkles, UserRound,
 } from "lucide-react";
+import Image from "next/image";
 import { FormEvent, useEffect, useState } from "react";
 
 function safeNextPath() {
@@ -79,10 +80,10 @@ export default function LoginPage() {
 
   return (
     <main className="login-page">
-      <section className="login-story" aria-label="红薯生长局介绍">
+      <section className="login-story" aria-label="红薯苗介绍">
         <div className="login-brand">
-          <span><Feather size={21} /></span>
-          <div><strong>红薯生长局</strong><small>HONGSHU GROWTH STUDIO</small></div>
+          <span><Image src="/hongshumiao-logo.png" alt="红薯苗 Logo" width={44} height={44} priority /></span>
+          <div><strong>红薯苗</strong><small>HONGSHU MIAO</small></div>
         </div>
         <div className="login-story-copy">
           <span className="login-kicker"><Sparkles size={14} /> CREATOR WORKSPACE</span>
@@ -104,7 +105,10 @@ export default function LoginPage() {
 
       <section className="login-panel">
         <div className="login-form-wrap">
-          <div className="login-mobile-brand"><Feather size={18} /> 红薯生长局</div>
+          <div className="login-mobile-brand">
+            <Image src="/hongshumiao-logo.png" alt="" width={24} height={24} />
+            红薯苗
+          </div>
           <span className="login-welcome">{mode === "login" ? "WELCOME BACK" : "CREATE ACCOUNT"}</span>
           <h2>{mode === "login" ? "欢迎回来" : "创建账号"}</h2>
           <p className="login-intro">
@@ -188,7 +192,7 @@ export default function LoginPage() {
           </button>
           <div className="login-security"><ShieldCheck size={16} /><span>安全登录 · 会话由 Supabase Auth 加密管理</span></div>
         </div>
-        <p className="login-copyright">© 2026 红薯生长局 · hongshugrowth.com</p>
+        <p className="login-copyright">© 2026 红薯苗 · hongshugrowth.com</p>
       </section>
     </main>
   );
