@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -113,15 +114,16 @@ async function authenticatedClient() {
 }
 
 export async function GET() {
-  const { supabase, user } = await authenticatedClient();
+  const { user } = await authenticatedClient();
   if (!user) return NextResponse.json({ error: "登录状态已失效。" }, { status: 401 });
+  const database = createSupabaseAdminClient();
 
   try {
     const [profiles, accountsResult, ideasResult, notesResult] = await Promise.all([
-      supabase.from("profiles").select("name,email,bio,avatar").eq("user_id", user.id).limit(1),
-      supabase.from("accounts").select("*").eq("user_id", user.id).order("sort_order", { ascending: true }),
-      supabase.from("ideas").select("*").eq("user_id", user.id).order("id", { ascending: false }),
-      supabase.from("notes").select("*").eq("user_id", user.id).order("id", { ascending: false }),
+      database.from("profiles").select("name,email,bio,avatar").eq("user_id", user.id).limit(1),
+      database.from("accounts").select("*").eq("user_id", user.id).order("sort_order", { ascending: true }),
+      database.from("ideas").select("*").eq("user_id", user.id).order("id", { ascending: false }),
+      database.from("notes").select("*").eq("user_id", user.id).order("id", { ascending: false }),
     ]);
 
     const error = profiles.error || accountsResult.error || ideasResult.error || notesResult.error;
@@ -190,15 +192,16 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const { supabase, user } = await authenticatedClient();
+  const { user } = await authenticatedClient();
   if (!user) return NextResponse.json({ error: "登录状态已失效。" }, { status: 401 });
+  const database = createSupabaseAdminClient();
 
   try {
     const payload = cleanPayload(await request.json());
     const accountIds = new Set(payload.accounts.map((account) => account.id));
     if (accountIds.size !== payload.accounts.length) throw new Error("Duplicate account id");
 
-    const { error: profileError } = await supabase.from("profiles").upsert({
+    const { error: profileError } = await database.from("profiles").upsert({
       id: user.id,
       user_id: user.id,
       name: payload.profile.name.slice(0, 100),
@@ -208,7 +211,7 @@ export async function PUT(request: Request) {
     }, { onConflict: "user_id" });
     if (profileError) throw profileError;
 
-    const { data: existing, error: existingError } = await supabase
+    const { data: existing, error: existingError } = await database
       .from("accounts")
       .select("id")
       .eq("user_id", user.id);
@@ -221,12 +224,16 @@ export async function PUT(request: Request) {
       .map((row) => row.id as string)
       .filter((id) => !desiredDatabaseIds.has(id));
     if (idsToDelete.length) {
-      const { error } = await supabase.from("accounts").delete().in("id", idsToDelete);
+      const { error } = await database
+        .from("accounts")
+        .delete()
+        .eq("user_id", user.id)
+        .in("id", idsToDelete);
       if (error) throw error;
     }
 
     if (payload.accounts.length) {
-      const { error } = await supabase.from("accounts").upsert(
+      const { error } = await database.from("accounts").upsert(
         payload.accounts.map((account, index) => ({
           id: databaseAccountId(user.id, account.id),
           user_id: user.id,
@@ -253,13 +260,13 @@ export async function PUT(request: Request) {
 
       const accountId = databaseAccountId(user.id, account.id);
       const [ideasDelete, notesDelete] = await Promise.all([
-        supabase.from("ideas").delete().eq("user_id", user.id).eq("account_id", accountId),
-        supabase.from("notes").delete().eq("user_id", user.id).eq("account_id", accountId),
+        database.from("ideas").delete().eq("user_id", user.id).eq("account_id", accountId),
+        database.from("notes").delete().eq("user_id", user.id).eq("account_id", accountId),
       ]);
       if (ideasDelete.error || notesDelete.error) throw ideasDelete.error || notesDelete.error;
 
       if (workspace.ideas.length) {
-        const { error } = await supabase.from("ideas").insert(
+        const { error } = await database.from("ideas").insert(
           workspace.ideas.map((idea) => ({
             user_id: user.id,
             account_id: accountId,
@@ -272,7 +279,7 @@ export async function PUT(request: Request) {
         if (error) throw error;
       }
       if (workspace.notes.length) {
-        const { error } = await supabase.from("notes").insert(
+        const { error } = await database.from("notes").insert(
           workspace.notes.map((note) => ({
             user_id: user.id,
             account_id: accountId,

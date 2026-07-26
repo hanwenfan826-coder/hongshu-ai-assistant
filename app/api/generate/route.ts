@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -117,7 +118,8 @@ export async function POST(request: Request) {
       const supabase = await createSupabaseServerClient();
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
-        const { error } = await supabase.from("generation_logs").insert({
+        const database = createSupabaseAdminClient();
+        const { error } = await database.from("generation_logs").insert({
           user_id: user.id,
           topic,
           tone,
